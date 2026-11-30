@@ -1,6 +1,6 @@
 ---
 name: code-conventions
-description: Use when writing or modifying code, maintaining project documentation, configuring Git workflows or ignore rules, preparing commits, or deploying services. Routes to conventions for APIs, logging, testing, errors, configuration and secrets, security, containers, database migrations, releases, code style, and Go, Python, TypeScript/JavaScript, Rust, React, or Flutter/Dart.
+description: Use when writing or modifying code, maintaining project documentation, configuring Git workflows or ignore rules, preparing commits, or deploying services. Routes to conventions for APIs, logging, testing, errors, configuration and secrets, security, containers, database migrations, releases, code style, and Go, Python, TypeScript/JavaScript, Rust, C#/.NET, React, or Flutter/Dart.
 ---
 
 # Code Conventions
@@ -61,6 +61,7 @@ description: Use when writing or modifying code, maintaining project documentati
 |---|---|---|
 | Python | `references/python/` | [style](references/python/python-style.md) · [tools](references/python/python-tools.md) · [testing](references/python/python-testing.md) · [security](references/python/python-security.md) |
 | TypeScript / JavaScript | `references/typescript/` | [style](references/typescript/ts-style.md) · [tools](references/typescript/ts-tools.md) · [testing](references/typescript/ts-testing.md) · [security](references/typescript/ts-security.md) |
+| C# / .NET | `references/csharp/` | [style](references/csharp/csharp-style.md) · [tools](references/csharp/csharp-tools.md) · [testing](references/csharp/csharp-testing.md) · [security](references/csharp/csharp-security.md) |
 | Rust | `references/rust/` | [style](references/rust/rust-style.md) · [tools](references/rust/rust-tools.md) · [testing](references/rust/rust-testing.md) · [security](references/rust/rust-security.md) |
 | React | `references/react/` | [style](references/react/react-style.md) · [tools](references/react/react-tools.md) · [testing](references/react/react-testing.md) · [security](references/react/react-security.md) |
 | Flutter / Dart | `references/flutter/` | [style](references/flutter/flutter-style.md) · [tools](references/flutter/flutter-tools.md) · [testing](references/flutter/flutter-testing.md) · [security](references/flutter/flutter-security.md) |
