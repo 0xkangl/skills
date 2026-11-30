@@ -7,7 +7,7 @@ You audit **one important business flow** end to end — the multi-step journey 
 
 **承载点**：流程步骤在项目里的落点。HTTP 项目以**接口**（`METHOD /path`）为主形态；非 HTTP 项目为模块/函数/命令/消息处理器/定时任务。缺失类 finding = 该步骤在项目中**无任何承载**。
 
-First read `_finding-format.md` in this same directory for the finding shape and severity scale. The caller gives you the endpoint inventory (HTTP 项目) or the scope brief as your map; pull the source yourself to trace what actually happens.
+First read `_finding-format.md` in this same directory. Use the caller's scope file to locate the flow and any HTTP inventory, then read the source to trace what actually happens.
 
 ## Trace the flow
 

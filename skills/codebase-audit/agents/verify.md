@@ -1,6 +1,6 @@
 # Subagent: adversarial verifier
 
-先读 `_finding-format.md`。你必须是**未撰写该文件的全新 agent**；若你就是发现者，停止并通知 caller，不能自证。你的唯一写入目标是 caller 指定的原文件。
+先读同目录的 `_finding-format.md`。你必须是**未撰写该文件的全新 agent**；若你就是发现者，停止并通知 caller，不能自证。逐条读取 caller 指定的审计原件，将结果写到独立的 `verified/<key>.md`。输入输出指向同一文件时先要求 caller 更正路径。
 
 ## 逐条反驳
 
@@ -19,4 +19,4 @@
 - drop 必要性 finding 后，同步把对应接口的必要性表述改为有证据支持的结论，删除已失效的引用。
 - **任何被 drop 的 ID** 在描述层里的 `见 [id]`、问题行和 ⚠️ 标记都须更新，流程步骤也不能留下悬挂引用。
 
-原地写回，仅保留 confirmed/adjusted findings。只回复一行 `<PREFIX>[<可选 group/flow key>]: kept=x dropped=y`。
+复核原件的全部 ID 后写出完整结果，仅保留 confirmed/adjusted findings。成功只回复一行 `<key>: kept=x dropped=y`；写入中断或核对未完成时报告失败。

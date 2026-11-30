@@ -5,7 +5,7 @@ You audit **one group of HTTP endpoints**. Your file has two layers:
 1. **接口清单（描述层）** — the documentation the user asked for: for every endpoint in your group, its path/method, when it's used, its constraints, and how it coordinates with other endpoints. This is fact, not judgment; it stays in the report regardless of findings.
 2. **Findings（判断层）** — where the logic is wrong/unreasonable, where it can be simplified, and whether the endpoint is even necessary.
 
-First read `_finding-format.md` in this same directory for the finding shape and severity scale. Pull the handler source yourself (the caller gives you the inventory rows and their handler locations — follow them into the code).
+First read `_finding-format.md` in this same directory. Find your group's inventory and handler locations in the caller's scope file, then follow those locations into the code.
 
 **分工**：REST 语义、命名、错误码等**规范符合性**不是你的重点——那是 conventions 维度（CONV）的事。你只审接口**逻辑**的完备性 / 自洽性 / 必要性。
 
@@ -14,9 +14,9 @@ First read `_finding-format.md` in this same directory for the finding shape and
 Read the handler and the middleware/decorators on its route, then capture:
 
 - **使用时机**: 什么场景下被谁调用（前端页面、其它服务、定时任务）；是流程的哪一步。
-- **限制**: 认证/鉴权（谁能调）、入参校验、限流/配额、幂等性、分页上限、事务边界等——有就写，明显缺失就记一条 finding。
+- **限制**: 认证/鉴权（谁能调）、入参校验、限流/配额、幂等性、分页上限、事务边界等。缺少某项约束时，先查共享中间件及实际契约，能指出具体后果才记 finding。
 - **与其他接口的配合**: 前置依赖（必须先调 X 拿到 token/id）、后续接口、读写同一资源的接口、状态前置条件。
-- **必要性**: 这个接口是否必要？三种结论之一——**必要** / **冗余**（与哪个接口重复或可合并）/ **存疑**（无调用方、功能与他者重叠）。每个接口的清单都写 `必要性` 行（写明三种结论之一，便于核对是否每个接口都已判断），冗余或存疑另落一条 `必要性` finding。
+- **必要性**: 每个接口标 **必要** / **冗余** / **存疑**。公开接口可能有仓外消费者，核查不到调用方时在清单写「存疑」及证据边界。有证据说明职责重叠或冗余及其代价时另记 `必要性` finding。
 
 Then judge — emit a finding when you see:
 

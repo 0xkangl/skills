@@ -6,10 +6,10 @@ Audit the in-scope code for **compliance with the project's cross-cutting conven
 
 The convention rules are **not** in this skill — they live in the **`code-conventions`** skill, which is the single source of truth. Before auditing anything:
 
-1. **Load the `code-conventions` skill** through the host’s skill-loading mechanism. It is an index; follow it to the convention docs that match the stack named in `<scope>` — pull only the relevant ones (universal docs always; the Go專項 set only for a Go backend, etc.).
+1. **Load the `code-conventions` skill** through the host’s skill-loading mechanism. Its index selects general and stack-specific sections by the actual scope. Check each rule's conditions and any explicit project contract that takes precedence over its defaults.
 2. **If the skill can't be loaded** (not installed / inaccessible), write `## Coverage` with `status: skipped` and the reason, then reply only `CONV: skipped=<reason>`. This is a coverage gap, not a finding; the caller records it for both reports and skips verification of this file. **Never invent rules or audit against your own idea of "best practice"** — without the loaded docs there is nothing normative to check against.
 
-You audit only against what those docs actually mandate. Every finding must cite the specific rule it violates.
+Every finding must cite the applicable rule and the contradictory project behavior. An example value, optional tool or recommendation alone does not establish a violation.
 
 ## Sub-areas (only those whose convention doc you loaded)
 

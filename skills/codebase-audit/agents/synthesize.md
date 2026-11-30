@@ -1,6 +1,6 @@
 # Subagent: report synthesizer
 
-先读 `_finding-format.md`。只读取 caller 显式列出的已验证文件及 scope 元数据；不 glob、不重新审计。读一次结果，同时生成两份自足文档。若 caller 已明确当前无子 agent 能力，则由主 agent 使用本模板合成未独立验证的记录，两份报告显著标记「单 agent、未经独立验证」，不添加或伪造 verified 标记；此降级分支不要求已验证输入。
+先读同目录的 `_finding-format.md`，从 scope 确认审计模式与覆盖情况。多 agent 模式只读 caller 显式列出的成功复核结果。单 agent 模式由主 agent 读取显式列出的成功审计原件，两份报告开头均标记「单 agent、未经独立验证」，省略 `verified` 行。读一次结果写两份自足文档，不 glob、不重新审计。
 
 ## 统一问题集
 
@@ -58,6 +58,6 @@
 > verified: …
 ```
 
-按 P0→P3 排列，无问题的档省略；同档按影响排序，同模块/文件相邻。severity 由章节体现，其他字段完整保留，不搬接口清单/流程图。运行目录会被清理，**evidence 不得省略**。零 findings 仍写 totals 全 0 与「未发现可证实的问题」，同时如实保留覆盖说明。
+按 P0→P3 排列，无问题的档省略；同档按影响排序，同模块/文件相邻。severity 由章节体现，其他字段完整保留，不搬接口清单/流程图。运行目录会被清理，**evidence 不得省略**。有合格输入且零 findings 时两份 totals 均为 0，并写明「本次已覆盖范围内未发现可证实的问题」及覆盖缺口。
 
 两份都写盘后仅回复：`report: <path> | issues-report: <path> | P0=a P1=b P2=c P3=d`；任一失败须明确指出，不报成功。
