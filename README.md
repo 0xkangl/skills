@@ -68,7 +68,7 @@
 本仓已 plugin 化（仓库根即 plugin，自带自指 marketplace），在 Claude Code 里两步装载全部 skills：
 
 ```
-/plugin marketplace add 0xkangl/skills
+/plugin marketplace add 0xkangl/SKILLS
 /plugin install kang-skills@kang-skills
 ```
 
@@ -81,11 +81,11 @@
 plugin 装载是全量的；只想要个别 skill 时，无需克隆本仓，直接在目标项目目录下运行：
 
 ```bash
-npx skills add https://github.com/0xkangl/skills --skill <skill-name>
+npx skills add https://github.com/0xkangl/SKILLS --skill <skill-name>
 # 例如，安装手动测试修复 skill
-npx skills add https://github.com/0xkangl/skills --skill test-and-fix
+npx skills add https://github.com/0xkangl/SKILLS --skill test-and-fix
 # 安装仓库文档维护 skill
-npx skills add https://github.com/0xkangl/skills --skill docs-maintain
+npx skills add https://github.com/0xkangl/SKILLS --skill docs-maintain
 ```
 
 将 `<skill-name>` 替换为上方「Skills 一览」表中的 skill 目录名（如 `code-conventions`、`agents-scaffold`）。可多次执行以装载多个 skill。
