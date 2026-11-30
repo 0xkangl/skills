@@ -1,216 +1,66 @@
-# Configuration Convention v1.0
+# 配置、密钥与运行环境
 
-> Applies to: All modules (server, web, client, dev tools) | Goal: Standardize how runtime configuration and secrets are named, namespaced, derived, and stubbed — so the same config reads consistently across projects and modules, and never collides or leaks.
+## 1. 加载
 
-For the full convention index, see [../SKILL.md](../SKILL.md).
+运行时从环境或密钥管理器读取环境差异，保留已有项目的配置契约。启动时只校验已启用能力所需的配置；必需值缺失则输出键名并以非零状态退出。客户端构建只接收可公开的值。
 
-## 目录
+## 2. 命名与模板
 
-- [1. Design Principles](#1-design-principles)
-- [2. Naming](#2-naming)
-- [3. Environment Variable Reference](#3-environment-variable-reference)
-- [4. Namespacing Shared Infrastructure (cache / queue / pub-sub)](#4-namespacing-shared-infrastructure-cache--queue--pub-sub)
-- [5. Inter-Module Authentication](#5-inter-module-authentication)
-- [6. Secrets & Cryptographic Keys](#6-secrets--cryptographic-keys)
-- [7. Auth / JWT TTLs](#7-auth--jwt-ttls)
-- [8. Third-Party Integrations — Provider Selection](#8-third-party-integrations--provider-selection)
-- [9. Service Ports](#9-service-ports)
-- [10. Go Binding](#10-go-binding)
-- [11. Checklist](#11-checklist)
+用 `UPPER_SNAKE_CASE` 命名，相关键按用途分组（如 `JWT_*`、`CACHE_*`、`QUEUE_*`、`SMTP_*`）。布尔值用 `true|false`。同一项目为时长选择一种表示：带单位字符串，或带 `_SECONDS` 后缀的整数。保留已发布配置的格式。下面的 JWT 契约接受 `d`（24 小时），Go 的 `time.ParseDuration` 只支持至 `h`，读取 `7d` 等值须显式处理。
 
-## 1. Design Principles
+增删改键时，同次更新目标项目的 `.env.example`（[参考模板](.env.example)），按下表的分组与启动优先级写明名称、类型、必填条件、默认值；密钥只留名称或占位值。项目专用键沿用相同格式，规范级键同步维护本表。
 
-- **Config from environment**: All runtime config comes from environment variables (12-factor). No environment-specific values hard-coded in source.
-- **Secrets never in repo**: Keys, tokens, and passwords live in the environment / a secret manager — never committed. `.env.example` ships the *names* with placeholder values only.
-- **Fail-fast**: Required config missing at startup is a fatal error, not a lazy default. Log the missing key name (never its value) and exit non-zero.
-- **Explicit over magic**: Every config key has a single documented name, type, and default. Optional keys state their default; required keys state that they are required.
+## 3. 配置注册表
 
-## 2. Naming
+| 环境变量 | 默认或必填条件 | 含义 |
+|---|---|---|
+| `APP_ENV` | 必填 | development、staging 或 production；生产采用加固配置 |
+| `PORT` | HTTP 服务必需，默认由服务声明 | 主监听端口 |
+| `LOG_FORMAT`、`LOG_LEVEL` | 服务默认 json、info | 本地可用 text；级别为 debug/info/warn/error。独立 CLI 的格式默认值见[日志规范](observability.md)。 |
+| `METRICS_PORT` | HTTP 服务默认 9090 | 非零为独立监听，0 为主端口 |
+| `DATABASE_URL` | 使用数据库时必填 | 按驱动 URI 格式。仅本地示例：`postgres://localhost:5432/db?sslmode=disable`。生产验证对端证书和主机名，libpq 可用可信 CA 和 `sslmode=verify-full`。 |
+| `APP_PEPPER` | 派生短期用途密钥时必填 | 256 位随机主密钥（64 位十六进制字符），用途与轮换见 §6 |
+| `JWT_SIGNING_KEY` | 签发或本地对称验签时必需 | 独立维护，HS256 至少 256 位随机材料；非对称模式下只有签发方持私钥 |
+| `<PURPOSE>_ENCRYPTION_KEY` | 数据库字段加密时必填 | 每个用途独立持久密钥；256 位对称密钥可用 64 个十六进制字符编码 |
+| `INTERNAL_TOKEN` | 可选，默认未设置 | 本服务入站令牌，推荐 256 位随机值 |
+| `<MODULE>_INTERNAL_TOKEN` | 调用对应受保护服务时必需 | 目标服务的入站 token，如 `BILLING_INTERNAL_TOKEN` |
+| `AUTH_ACCESS_TOKEN_TTL`、`AUTH_REFRESH_TOKEN_TTL` | 分别为 15m、30d | 移动/原生及通用有效期 |
+| `AUTH_WEB_ACCESS_TOKEN_TTL`、`AUTH_WEB_REFRESH_TOKEN_TTL` | 分别继承实际通用 access 值、独立默认 7d | 仅 Web 平台覆盖 |
+| `CACHE_REDIS_URL` | Redis 缓存、会话、限流或幂等启用时必填 | 本地示例 `redis://localhost:6379/0` |
+| `CACHE_KEY_PREFIX` | 本地单租户可为空，共享/生产环境必填 | 缓存的项目级前缀 |
+| `QUEUE_REDIS_URL` | Redis 队列启用时必填 | 生产者和消费者的独立连接配置，如 `redis://localhost:6379/1` |
+| `QUEUE_NAME_PREFIX` | 本地单租户可为空，共享/生产环境必填 | 队列的项目级前缀 |
+| `DEFAULT_LOCALE` | 提供本地化响应时必填 | 从已有翻译选择有效 BCP 47 标签，如 en、zh-Hans；匹配规则见 [HTTP](http-constitution.md) |
+| `<PROVIDER>_PROVIDER` | 本地/测试默认 stub | 选择各接入的实现，如 `SMS_PROVIDER=twilio` |
+| `<PROVIDER>_API_KEY` 等 | 选用需要凭据的真实实现时必填 | 由提供方签发，禁止提交或记录值 |
 
-- Environment variable names use `UPPER_SNAKE_CASE` (`DATABASE_URL`, `METRICS_PORT`, `AUTH_ACCESS_TOKEN_TTL`).
-- Group related keys by a common purpose prefix (`JWT_*`, `CACHE_*`, `QUEUE_*`, `SMTP_*`).
-- Booleans are `true` / `false`; durations are Go-style strings (`15m`, `24h`) or explicit `_SECONDS` integers — pick one style per project and keep it consistent.
-- Every key MUST appear in `.env.example` with a comment noting required/optional and the default.
-- **Keep `.env.example` in sync**: whenever a variable is added, renamed, or removed, update `.env.example` in the **same change** — code and template must never drift. When adding one, place it in the correct group and importance order per the §3 reference (and update §3 if the key is a new convention-level variable, not project-specific).
+## 4. 共享基础设施
 
-## 3. Environment Variable Reference
+- 缓存和队列的 URL 独立绑定和校验，各自缺失时不回退到另一项。可以指向不同实例；即使共用 Redis，各自的连接与命名空间约束仍有效。
+- 缓存键用 `{projectPrefix}:{modulePrefix}:{logicalKey}`。项目或租户前缀随部署配置，模块前缀是所属模块的代码常量，业务键由代码构造，如 `acme:auth:session:<id>`。队列、topic、pub/sub 同样用两级前缀，可按 broker 习惯用点分隔（`acme.auth.user-registered`）。
 
-The canonical variable set, grouped and ordered by boot-criticality (a service must resolve earlier groups before it can serve traffic). This table is the source of truth for `.env.example` — an annotated template lives at [`.env.example`](.env.example). Select only the groups and keys used by the module; project-specific keys extend them with the same column discipline. An existing project keeps its declared configuration contract. Server-side keys and signing secrets must never be required by or distributed to a frontend bundle.
+## 5. 服务间认证
 
-**Required legend:** **Yes** = startup fails without it · **No** = has a safe default · **Cond.** = required only when the module uses the capability described in Notes (HTTP, database, JWT, cache, queue, internal endpoints, real third-party calls).
+`/internal/v1` 不对公网开放，收到请求时先验证 `X-Internal-Token` 与本服务的 `INTERNAL_TOKEN`。未配置或为空可启动，但必须不注册受保护路由或拒绝全部请求；启用后缺失或不匹配返回 [2xxx 认证错误](error-codes.md)。调用方按目标读取 `<MODULE>_INTERNAL_TOKEN`，与自身入站 token 分开。按环境生成、轮换并禁止记录。终端用户使用 `Authorization: Bearer`。
 
-### 3.1 Core Runtime
+## 6. 密钥用途与轮换
 
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `APP_ENV` | Yes | — | `development` \| `staging` \| `production` | Selects env-specific behavior; `production` hardens defaults |
-| `PORT` | Cond. | service-defined | e.g. `8080` | Required for a module with an HTTP listener |
-| `LOG_FORMAT` | No | `json` | `json` \| `text` | `text` only for local dev (see [observability.md](./observability.md) §2.1) |
-| `LOG_LEVEL` | No | `info` | `debug` \| `info` \| `warn` \| `error` | Enable `debug` here only — never hard-code (observability §3) |
-| `METRICS_PORT` | No | `9090` | `9090` (dedicated) \| `0` (main server) | HTTP services only; see §9 |
+- 一次性验证码、短期 opaque token、缓存临时值使用一个 `APP_PEPPER` 派生子密钥。用 HKDF 为每种用途指定不同且稳定的 `info`，如 `otp-pepper`、`email-verification-token`。可短周期轮换，明确在途码和 token 将失效。
+- 数据库加密和长期 JWT 签名各用专用密钥，独立于 pepper 并按计划轮换。加密数据需重加密迁移；签名更替可在重叠窗口保留旧验签密钥，用受控的 `kid` 选择。算法决定密钥格式：256 位对称材料可用 `openssl rand -hex 32`，非对称签名生成对应密钥对。
+- 长期密钥由密钥管理器维护。应用启动加载、仅在内存使用，禁止写入日志、响应或本地磁盘。
 
-### 3.2 Data Store
+## 7. JWT 有效期
 
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `DATABASE_URL` | Cond. | — | `postgres://user:pass@host:5432/db?sslmode=disable` | Required when the module connects to a database; example is PostgreSQL, use the selected driver/tool's format. `sslmode=require` in production for PostgreSQL; golang-migrate format in [go-tools.md](golang/go-tools.md) §2.3 |
+先解析通用配置。收到 `X-Client-Platform: web` 时使用 Web 覆盖；仅修改通用 refresh 有效期不会改变 Web 的 7d 默认值。其他平台沿用通用配置。令牌由专用签名密钥签发。
 
-### 3.3 Security & Secrets
+## 8. 第三方接入
 
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `APP_PEPPER` | Cond. | — | 64 hex chars (256-bit) | Required for **transient** business uses derived from a master secret (§6.1). Generate: `openssl rand -hex 32`; HKDF-derive per purpose. Short rotation cadence. Never logged |
-| `JWT_SIGNING_KEY` | Cond. | — | 64 hex chars (256-bit) | Required for modules signing JWTs or verifying them locally with this key. Generate: `openssl rand -hex 32`. **Dedicated**, independently maintained — NOT derived from `APP_PEPPER` (§6.2 / §7) |
-| `<PURPOSE>_ENCRYPTION_KEY` | Cond. | — | 64 hex chars (256-bit) | Required for data encrypted **at rest** in the DB. **Dedicated** + long-lived; rotate only via a re-encryption migration (§6.2) |
-| `INTERNAL_TOKEN` | No | unset | 64 hex chars recommended | Token accepted by this service on internal requests. Unset/empty does not block startup; token-protected internal access remains disabled. Generate: `openssl rand -hex 32`. See §5 |
-| `<MODULE>_INTERNAL_TOKEN` | Cond. | — | Same as the target service's `INTERNAL_TOKEN` | Required when calling that service's token-protected internal endpoints, e.g. `BILLING_INTERNAL_TOKEN`. See §5 |
-| `AUTH_ACCESS_TOKEN_TTL` | No | `15m` | duration string | Mobile/native + default access token (§7) |
-| `AUTH_REFRESH_TOKEN_TTL` | No | `30d` | duration string | Mobile/native refresh token default |
-| `AUTH_WEB_ACCESS_TOKEN_TTL` | No | inherited (`15m` by default) | duration string | Web access token; inherits the resolved `AUTH_ACCESS_TOKEN_TTL` if unset |
-| `AUTH_WEB_REFRESH_TOKEN_TTL` | No | `7d` | duration string | Web refresh token; uses its own `7d` default if unset, independently of `AUTH_REFRESH_TOKEN_TTL` |
+SMS、邮件、支付、对象存储等每项接入有同一接口和可互换的 provider。stub 不产生外部调用，返回确定结果或预设响应，以 info 记录拟调用目标、操作和脱敏参数。只校验所选真实 provider 的凭据。staging 和生产须选真实实现，生产选 stub 必须启动失败。运行本地应用可选 stub；单测仍可在接口边界使用替身。
 
-### 3.4 Cache / Queue
+## 9. 服务端口
 
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `CACHE_REDIS_URL` | Cond. | — | `redis://host:6379/0` | Required when Redis backs cache, sessions, rate limits, or idempotency state |
-| `CACHE_KEY_PREFIX` | Cond. | `""` (empty) | project slug, e.g. `acme` | Empty OK for local single-tenant; MUST be set on shared/prod infra (§4) |
-| `QUEUE_REDIS_URL` | Cond. | — | `redis://host:6379/1` | Required only for Redis-backed queues; used by queue producers and consumers |
-| `QUEUE_NAME_PREFIX` | Cond. | `""` (empty) | project slug, e.g. `acme` | Required when a shared broker is used (§4) |
+`GET /metrics` 的路由与监听位置见 [HTTP 契约](http-constitution.md)，指标和日志字段见[可观测性](observability.md)。
 
-Cache and queue Redis connections are configured and validated independently. Bind each URL to its purpose-specific client; require only the URLs for enabled Redis-backed capabilities, with no implicit fallback between them. They may point to different Redis instances. The local examples use separate databases on one instance; sharing an instance does not merge the two configuration keys or replace the namespace rules in §4.
+## 10. Go 绑定
 
-### 3.5 Localization
-
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `DEFAULT_LOCALE` | Cond. | — | BCP 47 content locale, e.g. `en`, `zh-Hans` | Required for modules providing localized responses; fallback when `Accept-Language` is absent/unmatched. Any valid BCP 47 tag (not required to be `en`); see [http-constitution.md](./http-constitution.md) §7.4 |
-
-### 3.6 Third-Party Integrations
-
-| Key | Required | Default | Valid / Recommended | Notes |
-|-----|----------|---------|---------------------|-------|
-| `<PROVIDER>_PROVIDER` | No | `stub` | `stub` \| `<real impl>` (e.g. `twilio`) | Selects the adapter implementation; `stub` is one of them (§8). Set a real impl in staging/prod |
-| `<PROVIDER>_API_KEY` / creds | Cond. | — | from provider | Required when a real impl is selected. Never commit; never log |
-
-## 4. Namespacing Shared Infrastructure (cache / queue / pub-sub)
-
-When multiple projects — or multiple modules of one project — share a Redis instance, a queue broker, or a key-value store, keys MUST be namespaced to prevent cross-contamination.
-
-**Key format:** `{projectPrefix}:{modulePrefix}:{logicalKey}`
-
-| Segment | Source | Mutable? | Rationale |
-|---------|--------|----------|-----------|
-| `projectPrefix` | Config (`CACHE_KEY_PREFIX` / `QUEUE_NAME_PREFIX`) | Yes — set per deployment | Same module deployed for different tenants/projects must not collide on shared infra |
-| `modulePrefix` | **Fixed constant in code** | No | A module owns its namespace; it is an identity, not an operational knob, so it is not configurable |
-| `logicalKey` | Code | — | The actual business key (`otp:<email>`, `session:<id>`) |
-
-```
-# cache key   (Redis):  acme:auth:otp:user@example.com
-# queue topic (Kafka):  acme.auth.user-registered     # use '.' where the broker convention prefers it
-```
-
-**Rules:**
-
-- `projectPrefix` is read from config (e.g. `CACHE_KEY_PREFIX=acme`); default MAY be empty for single-tenant local dev but MUST be set in shared/production environments.
-- `modulePrefix` is a compile-time constant in the module (e.g. `const cacheNS = "auth"`), never read from env — it is fixed so a module cannot accidentally read/write another module's keys.
-- Queue/topic names follow the same two-prefix rule, using the separator the broker idiomatically expects.
-
-## 5. Inter-Module Authentication
-
-Module-to-module (internal, non-public) calls MUST be authenticated with a shared token, not left open on the trust of network placement.
-
-- **Receiving service:** optional `INTERNAL_TOKEN` defines the token value accepted by this service. When configured, the service validates incoming `X-Internal-Token` against this value before processing; missing or mismatched request tokens are rejected with an auth error code (see [error-codes.md](./error-codes.md), 2xxx range).
-- **Unset/empty:** the service may start normally, but token-protected internal endpoints must remain unregistered or reject all requests. Never treat two empty values as successful authentication or fall back to unauthenticated access.
-- **Calling service:** store a target service's token in `<MODULE>_INTERNAL_TOKEN` (e.g. `BILLING_INTERNAL_TOKEN`) and attach it to requests to that service. For example, Billing's own `INTERNAL_TOKEN` matches its callers' `BILLING_INTERNAL_TOKEN`. These target-specific values are separate from the caller's own `INTERNAL_TOKEN`; do not substitute one for another.
-- Carried in a dedicated `X-Internal-Token` header so it is never confused with end-user JWTs in the `Authorization` header:
-
-  ```
-  X-Internal-Token: <token>
-  ```
-
-- Tokens are generated as random secrets (see §6), rotated per environment, and never logged.
-- This guards the internal surface only; end-user auth still uses Bearer JWT (§7). Internal endpoints live under the `/internal/v1` prefix — separate from the public `/api/v1` surface (see [http-constitution.md](./http-constitution.md) §10) — and are not exposed externally.
-
-## 6. Secrets & Cryptographic Keys
-
-Choose the key strategy by **what the secret protects and how long that artifact lives** — rotating a key invalidates everything still derived from or signed by it, so persisted/long-lived data needs keys that are rotated rarely and independently.
-
-### 6.1 General-purpose master secret (`APP_PEPPER`)
-
-For **transient, business-layer** uses where nothing long-lived is stored under the key — peppering one-time codes, short-lived opaque tokens, cache-bound values.
-
-- One application-wide master secret, `APP_PEPPER`.
-- **Never reuse it directly** for multiple purposes — derive a per-purpose subkey via **HKDF** with a distinct, stable `info` label:
-
-  ```
-  key_otp       = HKDF(APP_PEPPER, info="otp-pepper")
-  key_emailtok  = HKDF(APP_PEPPER, info="email-verification-token")
-  ```
-
-  Distinct `info` labels give cryptographic separation: compromising one derived use does not expose the others.
-- **Rotatable on a relatively short cadence** — safe precisely because only transient artifacts depend on it; rotation invalidates in-flight codes/tokens, which is acceptable.
-
-### 6.2 Dedicated, independently-maintained keys
-
-For anything **persisted to the database or otherwise long-lived** — field-level encryption at rest, long-lived tokens, JWT signing.
-
-- Each gets its **own env var** (`JWT_SIGNING_KEY`, `<PURPOSE>_ENCRYPTION_KEY`), **NOT** derived from `APP_PEPPER`. Deriving an at-rest/long-lived secret from a frequently-rotated master would make stored data undecryptable (or all sessions invalid) after a routine pepper rotation.
-- Maintained and rotated **independently and rarely**, and only with a migration plan — re-encrypt stored data, or support old+new key during an overlap window (e.g. a JWT `kid` header selecting the signing key).
-- Generated the same way (`openssl rand -hex 32`) but managed as long-term secrets in the secret manager.
-
-### 6.3 Common rules
-
-- **Generation**: 256-bit secrets via `openssl rand -hex 32`.
-- **Handling**: loaded from env at startup, kept in memory, and MUST NOT be logged, returned in any API response, or written to disk. See [observability.md](./observability.md) §6 (Prohibited Content).
-
-## 7. Auth / JWT TTLs
-
-- Token lifetimes are config, not hard-coded: `AUTH_ACCESS_TOKEN_TTL`, `AUTH_REFRESH_TOKEN_TTL`.
-- **Access tokens remain short-lived; refresh tokens default to `7d` for Web and `30d` for mobile/native.** Web refresh tokens have an independent default rather than inheriting the mobile/native lifetime:
-
-  | Key | Typical | Applies to |
-  |-----|---------|------------|
-  | `AUTH_ACCESS_TOKEN_TTL` | minutes (e.g. `15m`) | Mobile / native / default access token |
-  | `AUTH_REFRESH_TOKEN_TTL` | `30d` (default) | Mobile / native refresh token |
-  | `AUTH_WEB_ACCESS_TOKEN_TTL` | minutes (e.g. `15m`) | Web frontend access token |
-  | `AUTH_WEB_REFRESH_TOKEN_TTL` | `7d` (default) | Web frontend refresh token |
-
-- Resolve the generic TTLs first, using `15m` for access and `30d` for refresh when unset. For `X-Client-Platform: web` ([http-constitution.md](./http-constitution.md) §7.3), access uses an explicitly configured `AUTH_WEB_ACCESS_TOKEN_TTL` or inherits the resolved `AUTH_ACCESS_TOKEN_TTL`; refresh uses an explicitly configured `AUTH_WEB_REFRESH_TOKEN_TTL` or its independent `7d` default. Changing only `AUTH_REFRESH_TOKEN_TTL` does not change the Web refresh lifetime. Other platforms use the generic values. Tokens are signed with the dedicated `JWT_SIGNING_KEY` (§6.2), not derived from `APP_PEPPER`.
-
-## 8. Third-Party Integrations — Provider Selection
-
-Every external integration (SMS, email, payment, object storage, etc.) sits behind an interface with **multiple interchangeable provider implementations**. The active one is chosen by config — `stub` is just one of the providers, not a separate boolean flag.
-
-- Select per integration via `<PROVIDER>_PROVIDER` (e.g. `SMS_PROVIDER=twilio`, `SMS_PROVIDER=stub`).
-- The `stub` provider does NOT call any external service. It:
-  - returns a deterministic success (or a configurable canned response),
-  - **logs the call it would have made** at `info` (target, operation, sanitized params — never secrets), so the developer can verify the flow,
-  - implements the same interface as the real providers, so calling code is unaware of the choice.
-- Each real provider reads its own creds (`<PROVIDER>_API_KEY`, …), validated only when that provider is selected.
-- Default `stub` for local dev/test; staging and production MUST select a real provider — treat `<PROVIDER>_PROVIDER=stub` under `APP_ENV=production` as a startup error.
-- This complements, not replaces, interface-based mocks in tests — see the `testing` convention. The `stub` provider runs the app locally; mocks assert behavior in tests.
-
-## 9. Service Ports
-
-| Key | Default | Behavior |
-|-----|---------|----------|
-| `PORT` | service-defined | Main HTTP listener |
-| `METRICS_PORT` | `9090` | non-zero (default `9090`) → dedicated listener on that port; `0` → expose `/metrics` on the main `PORT` |
-
-Full `/metrics` semantics are defined in [http-constitution.md](./http-constitution.md) §9 and [observability.md](./observability.md) §8.
-
-## 10. Go Binding
-
-Go services bind and validate all of the above in `internal/config/config.go` (see [golang/go-project.md](golang/go-project.md)): load env → validate required keys (fail-fast) → expose a typed `Config` struct. `modulePrefix` constants and HKDF `info` labels live in the owning package, not in config. Secrets are read once into the struct and passed via dependency injection.
-
-## 11. Checklist
-
-- [ ] `.env.example` updated in the same change for every added/renamed/removed key, placed in the correct group + importance order (§2, §3); required/optional + default noted; no secret values committed
-- [ ] Required keys for the module's actual capabilities fail-fast at startup (logged by name, never value); unrelated capabilities add no required keys
-- [ ] Cache/session/rate-limit/idempotency Redis uses `CACHE_REDIS_URL`; Redis-backed queues use `QUEUE_REDIS_URL`; each enabled purpose validates its own URL without falling back to the other
-- [ ] Cache/queue keys carry `projectPrefix` (config) + `modulePrefix` (fixed in code)
-- [ ] Optional `INTERNAL_TOKEN` controls this service's token-protected internal access; unset/empty does not block startup or allow unauthenticated access; callers use the target-specific `<MODULE>_INTERNAL_TOKEN`
-- [ ] Transient secrets HKDF-derived from `APP_PEPPER` (distinct `info`); DB-stored/long-lived keys (`JWT_SIGNING_KEY`, `*_ENCRYPTION_KEY`) are dedicated, NOT derived; all via `openssl rand -hex 32`; never logged
-- [ ] JWT signed with dedicated `JWT_SIGNING_KEY`; access tokens default to `15m`; Web refresh defaults independently to `7d`, mobile/native refresh to `30d`; unset Web access TTL inherits the resolved generic access value
-- [ ] Each third-party integration selects its impl via `<PROVIDER>_PROVIDER`; `stub` logs intended calls; `APP_ENV=production` rejects `stub`
+`internal/config/config.go` 从环境读取并校验配置，返回类型化 `Config`，密钥读取一次后经依赖注入传递。模块前缀和 HKDF 标签常量留在所属包。[Go 项目结构](golang/go-project.md)

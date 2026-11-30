@@ -1,19 +1,6 @@
-# Docker Convention v1.0
+# Docker Convention
 
-> Applies to: All containerized modules | Goal: Produce small, secure, cache-efficient, reproducible images
-
-For the full convention index, see [../SKILL.md](../SKILL.md).
-
-## 目录
-
-- [1. Design Principles](#1-design-principles)
-- [2. Multi-Stage Build](#2-multi-stage-build)
-- [3. Layer Caching](#3-layer-caching)
-- [4. Non-Root User](#4-non-root-user)
-- [5. Comments](#5-comments)
-- [6. Healthcheck & Runtime Hardening](#6-healthcheck--runtime-hardening)
-- [7. Image Scanning & Build Secrets](#7-image-scanning--build-secrets)
-- [8. Hardening Checklist](#8-hardening-checklist)
+适用于容器化模块。按运行时与编排环境选择示例。
 
 ## 1. Design Principles
 
@@ -28,12 +15,13 @@ For the full convention index, see [../SKILL.md](../SKILL.md).
 所有需要编译/打包的服务 MUST 使用多阶段构建：`builder` 阶段产出二进制或静态资源，最终阶段只 `COPY --from=builder` 拷贝产物。
 
 - 阶段用 `AS <name>` 命名，最终阶段放在最后。
-- 最终镜像基底优先 `distroless` / `alpine` / `-slim`，不含编译器、包管理器、shell（除非健康检查需要）。
+- 最终镜像基底优先 `distroless` / `alpine` / `-slim`，选择满足程序 ABI 和运行依赖的最小基底，检查其中实际包含的 shell、包管理器和工具。
 - 通过 `--from=builder` 只拷贝运行时必需的文件，不整目录 `COPY` 构建产物。
 
 ```dockerfile
-# ---- 构建阶段：含完整工具链，产物体积不进最终镜像 ----
-FROM golang:1.23-alpine AS builder
+# ---- 构建阶段：通过 --build-arg GO_BUILD_IMAGE 传入符合 go.mod 的已固定 Go 镜像 ----
+ARG GO_BUILD_IMAGE
+FROM ${GO_BUILD_IMAGE} AS builder
 WORKDIR /src
 
 # 先拷依赖清单并下载，与源码分层 —— 源码变更不会让依赖层失效
@@ -76,18 +64,19 @@ RUN --mount=type=cache,target=/root/.npm \
 容器 MUST 以非 root 用户运行（CIS Docker Benchmark 5.x）。
 
 - 基底自带非 root 用户（如 distroless `nonroot`、`node`）时直接 `USER` 切换。
-- 否则在最终阶段创建专用用户/组并切换：
+- 否则按基底工具创建专用用户和组并切换。下例适用于 Alpine：
 
 ```dockerfile
 # 创建无登录、无 home 的专用运行账户
 RUN addgroup -S app && adduser -S -G app -H -s /sbin/nologin app
 # 仅对运行期需要写入的路径授权
-COPY --from=builder --chown=app:app /out/app /app/app
+RUN mkdir -p /app/data && chown app:app /app/data
+COPY --from=builder /out/app /app/app
 USER app
 ```
 
 - 监听端口 MUST 用非特权端口（>1024），对外 80/443 由网关或端口映射承接，不为低端口增加运行时 capability。
-- 需要写入时仅对具体目录 `--chown`，不放宽整镜像权限。
+- 需要写入时仅对具体数据目录授权，不放宽整镜像权限。
 - 不在最终镜像保留 `sudo`、setuid 二进制或构建期密钥。
 
 ## 5. Comments
@@ -102,7 +91,7 @@ USER app
 
 容器应可被编排层探活，并以最小运行时权限运行。
 
-- 提供 `HEALTHCHECK`（或由编排层 liveness/readiness 接管），探活打到轻量健康端点：
+- 提供 `HEALTHCHECK`（或由编排层 liveness/readiness 接管），探活打到轻量健康端点。以下 shell 形式要求镜像内有 shell 和 wget；distroless 使用编排层 HTTP 探针或已有的可执行探针。
 
 ```dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
@@ -124,21 +113,10 @@ services:
 
 - **镜像扫描**：CI 中对构建出的镜像跑漏洞扫描（`trivy image` / `grype`），高危设为阻断项；按需产出 SBOM（`syft`）。
 - **关键镜像 digest pin**：基础镜像除 tag 外用 `@sha256:...` 固定，防 tag 漂移与供应链替换。
-- **构建期密钥不入层**：需要私有凭据（私服 token、SSH key）时用 BuildKit `--mount=type=secret`，**绝不** `ARG` / `ENV` / `COPY` 进镜像层（会被 `docker history` 还原）。
+- **构建期密钥不入层**：需要私有凭据（私服 token、SSH key）时用 BuildKit `--mount=type=secret`，**绝不** `ARG` / `ENV` / `COPY` 进镜像层（凭据可能留在构建历史、缓存或镜像层）。
 
 ```dockerfile
 # 凭据仅在该 RUN 内可见，不写入任何镜像层
 RUN --mount=type=secret,id=npm_token \
     NPM_TOKEN=$(cat /run/secrets/npm_token) npm ci --omit=dev
 ```
-
-## 8. Hardening Checklist
-
-- [ ] 多阶段：最终镜像不含编译器/构建工具。
-- [ ] 基础镜像固定 tag（避免 `latest`），优先 digest pin 关键镜像。
-- [ ] 依赖层与源码层分离，缓存顺序正确。
-- [ ] `.dockerignore` 已排除 `.git`、依赖目录、密钥、本地配置。
-- [ ] 以非 root `USER` 运行，端口 >1024。
-- [ ] 提供 `HEALTHCHECK`（或由编排层接管），运行时加固（no-new-privileges / 只读 rootfs / cap_drop）。
-- [ ] 镜像经漏洞扫描（trivy/grype），构建期密钥用 `--mount=type=secret` 不入层。
-- [ ] 关键决策有注释，无废话注释。

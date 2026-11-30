@@ -1,87 +1,9 @@
-# Go Security Convention v1.0
+# Go 安全
 
-> Applies to: 所有 Go 后端服务 | Goal: 在通用安全基线上落实 Go 的密钥、注入、context 超时与漏洞扫描实践
+遵循[通用安全基线](../security.md)。以下规则针对 Go 后端。
 
-For the full convention index, see [../../SKILL.md](../../SKILL.md).
-
-在通用 [security.md](../security.md) 之上扩展 Go 专项。错误处理与单一响应出口见 [go-error-handling.md](go-error-handling.md)，扫描工具见 [go-tools.md](go-tools.md)。
-
-## 1. Secret Management
-
-```go
-apiKey := os.Getenv("PAYMENT_API_KEY")
-if apiKey == "" {
-    log.Fatal("PAYMENT_API_KEY not configured")
-}
-```
-
-- 密钥从环境读取，缺失启动期 `log.Fatal` fail-fast；绝不硬编码。
-- 命名与双前缀见 [configuration.md](../configuration.md)。
-- 敏感值不进日志 / 不放入 `error` 文本（见 [observability.md](../observability.md)）。
-
-## 2. SQL Injection Prevention
-
-用参数化查询 / `sqlc` 生成的类型安全方法，**绝不** `fmt.Sprintf` 拼 SQL：
-
-```go
-// Bad —— 注入
-q := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", name)
-
-// Good —— 参数化
-row := db.QueryRowContext(ctx, "SELECT * FROM users WHERE name = $1", name)
-```
-
-- 项目用 `sqlc` 时走生成方法，编译期保证查询与参数匹配（见 [go-tools.md](go-tools.md)）。
-
-## 3. Context & Timeouts
-
-所有跨边界调用（DB、HTTP、RPC）传 `context.Context` 并设超时，防止 goroutine 与连接泄露：
-
-```go
-ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-defer cancel()
-result, err := client.Do(ctx, req)
-```
-
-- HTTP server 设 `ReadTimeout` / `WriteTimeout` / `IdleTimeout`，不留默认无限。
-- context 作为函数第一个参数透传，不存进 struct。
-
-## 4. Input Validation
-
-- 边界用 validator 校验请求（见 [go-validation.md](go-validation.md)）。
-- 对用户提供的 URL（webhook、回调、图片地址）校验 scheme / host 防 SSRF。
-- 文件路径拼接前 `filepath.Clean` 并校验限制在允许目录，防路径穿越。
-
-## 5. Command Execution
-
-```go
-// Good —— 参数列表，无 shell 解释
-cmd := exec.CommandContext(ctx, "convert", input, output)
-```
-
-不把用户输入拼进 shell；用 `exec.CommandContext` 传参数切片，必要时白名单校验。
-
-## 6. Security Scanning
-
-```bash
-gosec ./...        # 静态安全分析
-govulncheck ./...  # 依赖已知漏洞（见 go-tools.md）
-```
-
-- 二者纳入 CI，高危发现设为阻断项。
-- `go.sum` 入库锁定依赖校验和。
-
-## 7. Error Exposure
-
-- 对外响应泛化错误 + 错误码，内部细节只进服务端日志（单一响应出口见 [go-error-handling.md](go-error-handling.md)）。
-- 不把 `err.Error()` 原样返回客户端（可能含路径 / SQL / 内部结构）。
-
-## 8. Checklist
-
-- [ ] 密钥从环境读取、缺失 `log.Fatal`，不进日志 / error 文本。
-- [ ] SQL 参数化 / sqlc，无 `Sprintf` 拼接。
-- [ ] 跨边界调用传 context 并设超时；server 设各类 timeout。
-- [ ] 边界校验输入，URL 校验防 SSRF，路径 `Clean` 防穿越。
-- [ ] 命令用 `exec.CommandContext` 传参数切片，无 shell 拼接。
-- [ ] `gosec` + `govulncheck` 纳入 CI 并阻断高危。
-- [ ] 对外错误泛化，不暴露 `err.Error()` 内部细节。
+- **密钥**。启动时从环境读取必需密钥，缺失或为空则在入口报错退出；不要在库函数中调用 `log.Fatal`。密钥不写入源码、日志或错误文本。变量和双前缀见[配置](../configuration.md)。
+- **数据库与命令**。通过 sqlc 生成方法或驱动占位符绑定数据，例如 PostgreSQL 的 `db.QueryRowContext(ctx, "SELECT id FROM users WHERE name = $1", name)`。禁止用 `fmt.Sprintf` 拼接用户值。调用外部程序用 `exec.CommandContext(ctx, program, args...)`，限制程序及允许的参数，避免拼 shell。
+- **超时与取消**。DB、HTTP、RPC 透传调用方 context，作为首个参数；一般不存入 struct。结合已有 deadline 设置操作上限，创建超时 context 后 `defer cancel()`。标准 HTTP 客户端用 `req = req.WithContext(ctx)` 或 `http.NewRequestWithContext` 绑定 context，再 `client.Do(req)`；成功后关闭 `resp.Body`。服务端设置合适的 `ReadHeaderTimeout`、`ReadTimeout`、`WriteTimeout`、`IdleTimeout`，流式端点单独处理长连接需求。
+- **边界校验**。按[请求校验](go-validation.md)检查请求。对用户提供的 URL 限定协议、主机及实际可达网络，重定向继续执行同一策略。文件访问须限制在授权目录；`filepath.Clean` 只做词法整理。存在不可信符号链接或并发目录修改时，在支持的平台使用 Go 1.24+ 的 `os.OpenRoot` / `os.OpenInRoot` 或等价的受限文件操作。[Go 文件访问边界](https://go.dev/blog/osroot)
+- **扫描与响应**。CI 运行 `gosec ./...` 与 `govulncheck ./...`（等价配置可复用），阻断高危发现；提交 `go.sum` 校验模块内容，模块版本由 `go.mod` 和模块选择规则确定。对外仅返回公共消息和错误码，内部细节进入脱敏日志，禁止直接返回 `err.Error()`。[错误处理](go-error-handling.md)

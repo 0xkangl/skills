@@ -1,19 +1,6 @@
-# Deployment & Release Convention v1.0
+# Deployment & Release Convention
 
-> Applies to: All deployable modules | Goal: 让每次发版都有可复现的资料清单、固定的执行顺序、明确的配置归属，以及一条随时可走的回滚路径
-
-For the full convention index, see [../SKILL.md](../SKILL.md).
-
-## 目录
-
-- [1. Design Principles](#1-design-principles)
-- [2. Prerequisites — 发版前要备齐的资料](#2-prerequisites--发版前要备齐的资料)
-- [3. 配置归属：配置文件 [env] vs 平台 secret](#3-配置归属配置文件-env-vs-平台-secret)
-- [4. Release Flow — 平台无关的执行顺序](#4-release-flow--平台无关的执行顺序)
-- [5. 方案 A：Fly.io（容器化长驻服务）](#5-方案-aflyio容器化长驻服务)
-- [6. 方案 B：Cloudflare Workers / Pages（wrangler + API Token）](#6-方案-bcloudflare-workers--pageswrangler--api-token)
-- [7. CI 集成](#7-ci-集成)
-- [8. Release Checklist](#8-release-checklist)
+首次部署前更新[部署或发布文档](project-documentation.md#readme-与详细文档)，在 README 提供入口。
 
 ## 1. Design Principles
 
@@ -47,7 +34,7 @@ For the full convention index, see [../SKILL.md](../SKILL.md).
 | 环境划分（staging / production 各自的 app 名） | 项目决定 | 各自配置文件 | **是** |
 | 域名与 DNS 管理权 | 注册商 / DNS 服务商 | 平台域名绑定 | 否 |
 | 数据库 / 缓存实例与连接串 | 托管服务控制台 | 平台 secret | 否（名字入 `.env.example`） |
-| 运行时密钥（JWT 签名密钥、pepper、第三方 key） | `openssl rand -hex 32` / 第三方控制台 | 平台 secret | 否（名字入 `.env.example`） |
+| 运行时密钥（JWT 签名密钥、pepper、第三方 key） | 256 位对称密钥用 `openssl rand -hex 32`，非对称算法生成对应密钥对，第三方 key 由提供方签发 | 平台 secret | 否（名字入 `.env.example`） |
 | 非敏感运行时配置清单 | [configuration.md](./configuration.md) §3 | 平台配置文件的 `[env]` / `vars` | **是** |
 | 日志 / 指标去向 | 平台自带或外部服务 | 配置文件（接入密钥走 secret） | 去向入仓 |
 | 回滚预案与责任人 | 项目决定 | 模块 `AGENTS.md` / `docs/` | **是** |
@@ -65,13 +52,13 @@ For the full convention index, see [../SKILL.md](../SKILL.md).
 | 分类 | 判据 | Fly.io | Cloudflare | 典型 key |
 |---|---|---|---|---|
 | 非敏感 · 稳定 | 不敏感 + 启动后通常不改 | `fly.toml` 的 `[env]` | `wrangler.jsonc` 的 `vars` | `APP_ENV`、`PORT`、`LOG_LEVEL`、`LOG_FORMAT`、`METRICS_PORT`、`DEFAULT_LOCALE`、`CACHE_KEY_PREFIX`、feature flag |
-| 敏感 · 或随环境变 | 泄露即事故 / 每个环境不同 | `flyctl secrets set` | `wrangler secret put` | `DATABASE_URL`、`CACHE_REDIS_URL`、`QUEUE_REDIS_URL`、`JWT_SIGNING_KEY`、`APP_PEPPER`、`INTERNAL_TOKEN`、`<MODULE>_INTERNAL_TOKEN`、第三方 API key |
+| 敏感 | 凭据或泄露会造成风险 | `flyctl secrets set` | `wrangler secret put` | `DATABASE_URL`、`CACHE_REDIS_URL`、`QUEUE_REDIS_URL`、`JWT_SIGNING_KEY`、`APP_PEPPER`、`INTERNAL_TOKEN`、`<MODULE>_INTERNAL_TOKEN`、第三方 API key |
 | 本地开发 | 只在本机生效 | `.env`（已 gitignore） | `.dev.vars`（已 gitignore） | 上述两类的本地值 |
 
 **规则：**
 
-- **同一个 key 不得同时出现在配置文件与 secret 中**。两个平台都是 secret 覆盖同名普通变量，重复定义会制造「改了配置文件却不生效」的幻觉，排查成本极高。
-- **生效方式不同**：改 `[env]` / `vars` 必须重新 `deploy` 才生效；`flyctl secrets set` 默认触发滚动重启（`--stage` 可暂存，随下次 deploy 生效），`wrangler secret put` 会立刻产生新版本。
+- **同一个 key 不得同时出现在配置文件与 secret 中**。按环境只保留一个配置来源。
+- **生效方式不同**：改 `[env]` / `vars` 必须重新 `deploy` 才生效；`flyctl secrets set` 默认触发滚动重启（`--stage` 可暂存，随下次 deploy 生效），Workers 的 `wrangler secret put` 会创建并部署新版本；分阶段发布用 `wrangler versions secret put` 后再部署。
 - 敏感变量的**名字**仍必须出现在 `.env.example`（[configuration.md](./configuration.md) §2），否则接手的人不知道该设哪些。
 - 变量名、是否必填、默认值一律以 [configuration.md](./configuration.md) §3 为准，平台配置文件里不重新定义语义。
 - 平台配置文件（`fly.toml` / `wrangler.jsonc`）**入仓并参与 code review**；它属于契约的一部分，不是本地草稿。
@@ -196,13 +183,13 @@ flyctl secrets unset KEY --app <app>
 ### 5.7 回滚与排查
 
 ```bash
-flyctl releases --app <app>          # 找上一个已知良好的版本 / 镜像 tag
-flyctl deploy --app <app> --image registry.fly.io/<app>:<previous-tag>   # 重放旧镜像
+flyctl releases --app <app>          # 找上一个已知良好的版本，对照发布记录取得镜像 digest
+flyctl deploy --app <app> --config <target-config> --image <known-good-image-digest>   # 重放已验证的镜像
 flyctl status --app <app>            # 确认回滚后的版本号
 flyctl ssh console --app <app>       # 进实例排查
 ```
 
-回滚走与正常发版相同的路径（重新部署一个已知良好的镜像），比任何特殊回滚通道都可靠。
+按记录的镜像 digest 和环境配置复核回滚目标。
 
 ## 6. 方案 B：Cloudflare Workers / Pages（wrangler + API Token）
 
@@ -210,22 +197,15 @@ flyctl ssh console --app <app>       # 进实例排查
 
 使用 GitHub 托管的 Cloudflare 项目，通过 GitHub Actions 调用 `wrangler` CLI 部署；不采用安装 Cloudflare GitHub App、连接仓库的托管构建部署方案。GitHub Actions workflow 是本方案的执行入口。
 
-Cloudflare 面板可以安装 GitHub App、把仓库接上 Workers Builds / Pages 的自动构建。**本规范不采用该方案**，统一用 `wrangler deploy`：
-
-- **部署配置不可 review**：构建命令、输出目录、环境变量散落在第三方面板，改动不进版本历史，出问题无法 `git log` 追溯。
-- **本地不可复现**：CI 里跑的构建与本地不是同一条命令，「本地好好的」类问题无法定位。
-- **权限过宽**：GitHub App 通常要求组织级仓库读写权限，远超「部署一个 Worker」所需。
-- **触发条件隐式**：谁的 push 会触发生产部署由面板设置决定，不在仓库里表达。
-
-`wrangler deploy` 让本地与 CI 跑同一条命令，配置在 `wrangler.jsonc` 里入仓，凭据是一个可撤销的最小权限 token。
+将部署命令、目标、触发条件和非敏感配置纳入版本控制，本地与 CI 使用相同 CLI 和最小权限 token。Workers 使用 `wrangler deploy`，Pages 使用 `wrangler pages deploy`。
 
 ### 6.2 准备
 
 - Cloudflare 账号、**Account ID**（面板可查，属于非敏感标识；GitHub Actions 中存入 Variables，其他场景可写进 `wrangler.jsonc` 或 CI 变量）。
 - 自定义域所在的 **Zone**（如果要绑域名）。
 - **API Token**：用 “Edit Cloudflare Workers” 模板，或自定义最小权限：
-  - Account → **Workers Scripts: Edit**（必需）
-  - Account → Workers KV Storage / D1 / R2 / Queues: **Edit**（**仅按实际用到的绑定勾选**）
+  - Account → **Workers Scripts: Edit**（部署 Workers 时）
+  - Account → Workers KV Storage / D1 / R2 / Queues: 相应权限（仅在操作实际资源时按需授予）
   - Account → Cloudflare Pages: Edit（部署 Pages 时）
   - Zone → **Workers Routes: Edit** + Zone: Read（绑自定义域时）
   - 限定到具体 Account / Zone，不要给 “All accounts”。
@@ -235,6 +215,8 @@ Cloudflare 面板可以安装 GitHub App、把仓库接上 Workers Builds / Page
 - token 轮换：泄露或成员离职即在面板 Roll/Delete，仓库无需改动。
 
 ### 6.3 首次上线顺序
+
+以下 `wrangler` 表示项目锁定的 CLI。通过 npm script 或 `npm exec --offline -- wrangler …` 运行已安装的本地版本。
 
 ```bash
 npm i -D wrangler
@@ -269,11 +251,13 @@ wrangler tail                               # 观察窗内盯日志
   "env": {
     "staging": {
       "name": "acme-web-staging",
-      "vars": { "APP_ENV": "staging", "LOG_LEVEL": "debug" }
+      "vars": { "APP_ENV": "staging", "LOG_LEVEL": "debug", "DEFAULT_LOCALE": "en" }
     }
   }
 }
 ```
+
+命名环境分别声明完整的 `vars` 与所需 bindings；顶层这些键不会被继承。[Wrangler 环境](https://developers.cloudflare.com/workers/wrangler/environments/)
 
 ### 6.5 例行发版
 
@@ -346,17 +330,3 @@ Pages 同样只用 CLI + API token：项目在面板创建一次（或 `wrangler
 - 生产部署只从受保护分支/tag 触发，并遵循项目配置的审批门禁；用户已授权不代表可以绕过门禁，门禁已满足也不要求额外发明一轮对话确认。
 - CI 日志绝不回显密钥值；只打印 key 名与部署结果。
 - token 只授予目标环境所需的最小权限（§5.1 / §6.2）。
-
-## 8. Release Checklist
-
-- [ ] 部署／发布文档已按[项目文档规范](./project-documentation.md#readme-与详细文档)建立或更新，README 提供入口。
-- [ ] §2 的资料齐全，密钥已在目标环境设好（**先配置、后部署**）。
-- [ ] 每个变量按 §3 归位：非敏感稳定项在 `[env]` / `vars`，敏感项在 secret，**无一项两处重复**。
-- [ ] 工作树干净，`release-check`（lint + 漏洞扫描 + 测试）全绿。
-- [ ] 构建物带版本号，运行实例可回显版本。
-- [ ] 数据库迁移向后兼容，且**先于**新代码部署完成；破坏性变更已拆成多次发布。
-- [ ] staging 已部署并验证，再动 production；两个环境使用相同的镜像 digest 或 bundle 目录摘要，晋级未重新构建。
-- [ ] 多模块按依赖顺序发（提供契约的一端先上）。
-- [ ] 部署后验证：健康端点 + 版本回显 + 关键路径 smoke + 观察窗内错误率正常（**退出码 0 不算证据**）。
-- [ ] 回滚命令与目标版本已确认可用。
-- [ ] 平台配置文件改动已入仓 review，无人在面板手改生产配置。

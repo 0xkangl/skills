@@ -1,94 +1,10 @@
-# Flutter / Dart Security Convention v1.0
+# Dart 与 Flutter 安全
 
-> Applies to: 所有 Flutter / Dart 模块 | Goal: 在通用安全基线上落实移动端的密钥存储、网络、平台加固与发布混淆
+纯 Dart、Flutter Web 与移动端共用[安全基线](../security.md)。以下平台控制按实际发布目标采用。
 
-For the full convention index, see [../../SKILL.md](../../SKILL.md).
-
-在通用 [security.md](../security.md) 之上扩展 Dart/Flutter 与移动端专项。
-
-按模块能力与发布平台选用：纯 Dart 遵循适用的通用安全规则；平台安全存储、WebView、Android/iOS 加固只作用于实际采用这些能力的客户端，不能为纯 Dart 或 Web 模块引入移动端依赖。
-
-## 1. Secrets Management
-
-- **绝不**硬编码密钥 / token 到 Dart 源码。
-- 编译期可配置项用 `--dart-define` / `--dart-define-from-file`（注意：这些值**不是真密钥**，服务端密钥须经后端代理）。
-- 运行时密钥存平台安全存储 **flutter_secure_storage**（iOS Keychain / Android EncryptedSharedPreferences）。
-
-```dart
-// Bad
-const apiKey = 'sk-abc123...';
-
-// Good —— 编译期配置（可配置，非密钥）
-const apiKey = String.fromEnvironment('API_KEY');
-
-// Good —— 运行时密钥取自安全存储
-final token = await secureStorage.read(key: 'auth_token');
-```
-
-## 2. Network Security
-
-- 生产环境强制 HTTPS，无 `http://`；Android 配 `network_security_config.xml` 阻断明文，iOS 配 ATS。
-- 所有 HTTP 客户端设连接 / 读取超时，不留默认。
-- 高安全端点考虑证书 pinning。
-
-```dart
-final dio = Dio(BaseOptions(
-  baseUrl: 'https://api.example.com',
-  connectTimeout: const Duration(seconds: 10),
-  receiveTimeout: const Duration(seconds: 30),
-));
-```
-
-## 3. Input Validation
-
-- 所有用户输入发往 API / 存储前校验、净化。
-- 本地数据库（sqflite / drift）用参数化查询，绝不拼接 SQL。
-- 深链 URL 导航前校验 scheme / host / path。
-
-```dart
-// Good —— 参数化
-await db.query('users', where: 'email = ?', whereArgs: [userInput]);
-
-// Good —— 校验深链
-final uri = Uri.tryParse(incomingLink);
-if (uri != null && uri.host == 'myapp.com' && _allowedPaths.contains(uri.path)) {
-  context.go(uri.path);
-}
-```
-
-## 4. Data Protection
-
-- token / PII / 凭据只存 `flutter_secure_storage`，不写 `SharedPreferences` 或明文文件。
-- 登出时清理 token、缓存用户数据、cookie。
-- 敏感操作用生物认证（`local_auth`）；敏感屏用 `FLAG_SECURE` 防截屏。
-- 不日志敏感数据（`print(token)` 禁止）。
-
-## 5. Platform Hardening
-
-- **Android**：只声明必需权限；非必要组件加 `android:exported="false"`；审查 intent filter。
-- **iOS**：`Info.plist` 只声明必需用途描述；密钥存 Keychain；启用 ATS。
-
-```xml
-<activity android:name=".SensitiveActivity" android:exported="false" />
-```
-
-## 6. WebView Security
-
-- 用 `webview_flutter` v4+；非必要禁用 JS（`JavaScriptMode.disabled`）。
-- 加载前校验 URL，用 `NavigationDelegate.onNavigationRequest` 拦截非受信导航。
-- 不向 JS 暴露 Dart 回调，除非确有必要并严格沙箱。
-
-## 7. Build & Release
-
-- 支持混淆的 Flutter 原生 release 构建启用混淆；以下仅为 Android APK 示例：`flutter build apk --obfuscate --split-debug-info=./debug-info/`。其他原生目标使用对应平台的构建命令与适用选项，不能套用 APK 命令。
-- 使用 `--split-debug-info` 时，输出排除版本控制并安全留存用于崩溃符号化；Flutter Web 不支持此混淆流程，纯 Dart 按自身发布工具处理。
-- 发布前运行模块对应的 `dart analyze` / `flutter analyze`，零告警。
-
-## 8. Checklist
-
-- [ ] 无硬编码密钥；移动端运行时密钥存平台安全存储，其他模块使用平台适用的安全方案。
-- [ ] 强制 HTTPS + 超时；高安全端点 pinning。
-- [ ] 本地 SQL 参数化；深链校验 scheme/host。
-- [ ] 敏感数据不进 SharedPreferences / 日志，登出清理。
-- [ ] 发布到 Android/iOS 时只声明必需权限；Android 非必要组件 `exported=false`。
-- [ ] 使用 WebView 时默认禁 JS + 校验导航；支持混淆的 Flutter 原生 release 构建启用混淆并保管符号文件。
+- **配置与存储**。源码和客户端产物不放服务端密钥，需密钥的远端调用经后端代理。`--dart-define` / `--dart-define-from-file` 仅传公开配置，如 `String.fromEnvironment('API_BASE_URL')`。移动端 token、凭据及需留存的敏感个人数据用平台安全存储（如 flutter_secure_storage，iOS Keychain，Android 按插件版本核对 Keystore / 加密存储方案）；不得写入 SharedPreferences、明文文件或日志。登出清理凭据、缓存的用户数据与 Cookie。
+- **网络**。生产连接须 HTTPS；Android 按实际网络栈验证 network security config 的明文限制，iOS 启用 ATS。HTTP 客户端显式设连接、读取超时（如 Dio 的 `connectTimeout` / `receiveTimeout`）。默认使用平台证书验证；有明确高安全要求才评估 pinning，并具备备用密钥、轮换及恢复方案。[Android TLS 指南](https://developer.android.com/privacy-and-security/security-ssl)
+- **输入**。发送或持久化前按契约校验用户输入，服务端独立验证。本地 sqflite / drift 查询绑定参数（如 `where: 'email = ?', whereArgs: [email]`）。深链导航前解析 URI，逐项允许 scheme、host 与 path。
+- **平台控制**。敏感操作按需用 local_auth 做设备端认证，Android 敏感页面可设 `FLAG_SECURE`。仅声明必需权限；Android 核对 intent filter 和外部入口，无须对外的组件设 `android:exported="false"`；iOS 仅在 Info.plist 声明实际用途。
+- **WebView**。采用 webview_flutter v4+ 时，非必要禁用 JS（`JavaScriptMode.disabled`），首次加载与后续导航均验证 URL；用 `NavigationDelegate.onNavigationRequest` 阻止非受信导航。只有必须与受信内容通信时才暴露最小 Dart 回调并隔离不可信内容。
+- **发布**。用模块对应的 `dart analyze` / `flutter analyze` 检查到零告警。支持混淆的 Flutter 原生 release 构建启用混淆；APK 示例为 `flutter build apk --obfuscate --split-debug-info=./debug-info/`，其他平台选对应目标。符号文件排除版本控制并按发布版本安全留存用于符号化。混淆无法保护嵌入的密钥；Flutter Web 与纯 Dart 使用各自工具链。[Flutter 混淆说明](https://docs.flutter.dev/deployment/obfuscate)

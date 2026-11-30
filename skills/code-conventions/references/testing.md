@@ -1,251 +1,67 @@
-# Testing Convention v1.0
+# 通用测试规范
 
-> Applies to: All modules (server, web, client) | Goal: Standardize testing strategy, structure, naming, and quality expectations so every module delivers reliable, maintainable, and well-verified code
+## 0. TDD 与行为依据
 
-For the full convention index, see [../SKILL.md](../SKILL.md).
+新代码覆盖每个新增函数或方法承载的行为，既有模块在改到相关逻辑时逐步对齐。规约驱动项目在测试或既有映射中链接所属 spec，从该 spec 和项目入口（如 `spec-center/AGENTS.md`）确定预期；其他项目用明确需求、既有契约或可复现的缺陷。
 
-## 目录
+1. 为本批行为写成功、失败及适用的边界用例，实际运行，确认失败原因符合预期。
+2. 用最小实现使测试通过。
+3. 在测试持续通过的前提下重构。
 
-- [0. TDD Workflow](#0-tdd-workflow)
-- [1. Design Principles](#1-design-principles)
-- [2. Test Categories](#2-test-categories)
-- [3. Test File Organization](#3-test-file-organization)
-- [4. Naming Conventions](#4-naming-conventions)
-- [5. Test Structure (Arrange-Act-Assert)](#5-test-structure-arrange-act-assert)
-- [6. Mocking and Test Doubles](#6-mocking-and-test-doubles)
-- [7. Error Testing](#7-error-testing)
-- [8. Test Data](#8-test-data)
-- [9. Coverage](#9-coverage)
-- [10. Integration Tests](#10-integration-tests)
-- [11. Test Execution](#11-test-execution)
-- [12. Prohibited Patterns](#12-prohibited-patterns)
-- [13. Pre-Review Checklist](#13-pre-review-checklist)
-- [14. Summary](#14-summary)
+## 1. 断言与隔离
 
-## 0. TDD Workflow
+每项断言可追溯到需求、契约或缺陷。通过公共入口观察业务结果及必要副作用，避免只断言 mock 交互或绕开封装访问私有函数。固定时钟、随机输入与外部依赖，不依赖执行顺序或共享可变状态。等待异步结果用通道、回调、future 或带超时的轮询，禁止靠固定 sleep 同步。
 
-Use the project's declared development workflow. In spec-first development, the spec and the project's instruction entrypoint (such as `spec-center/AGENTS.md`) define the behavior to test. Without SDD, use the explicit requirement, existing contract, or bug reproduction as the behavior source; do not create a spec-center merely to use this convention. The implementation cycle is driven by tests:
+## 2. 分类与运行时机
 
-1. From that behavior source, write failing tests.
-2. Write the minimum implementation to pass.
-3. Refactor while keeping tests green.
+| 分类 | 验证对象 | 参考时间 | 运行时机 |
+|---|---|---|---|
+| 单元 | 隔离一个函数、方法或类的外部依赖 | 小模块默认目标为整套 <1 秒 | 每次提交；默认测试命令 |
+| 集成 | 多个组件与真实数据库、HTTP 或文件 I/O | 秒级 | 合并前、CI，本地显式运行 |
+| 端到端 | 跨模块完整用户流程 | 分钟级 | main CI、每晚或发版前 |
 
-## 1. Design Principles
+## 3. 位置与命名
 
-- **Requirement-traceable**: Every test must trace back to an explicit requirement, contract, or reproduced bug. In spec-first/SDD projects, link it to the owning spec. No orphan tests.
-- **Deterministic**: Tests must produce the same result on every run. No reliance on time of day, random values, or external service state.
-- **Isolated**: Each test is independent. No shared mutable state between tests. No test ordering dependencies.
-- **Fast feedback**: Unit tests run in seconds. Integration tests may be slower but must be clearly separated and opt-in.
-- **Meaningful assertions**: Assert behavior and outcomes, not implementation details. Every assertion must verify the behavior source above.
+- 单测贴近源码或按框架镜像目录，能定位对应源码或跨模块范围。共享 helper 放包内测试工具模块或 `tests/`。集成与 E2E 用各自目录、build tag 或 runner 配置隔离。
+- 名称标明对象、场景、预期，例如 `test_create_user_duplicate_email_returns_conflict`；也可用框架的描述性字符串。同一模块统一文件名：Go 用 `*_test.go`，JS/TS 用 `*.test.*` 或 `*.spec.*`，Python 用 `test_*.py`。专项命令见[技术栈索引](../SKILL.md)。
 
-## 2. Test Categories
+## 4. 用例结构
 
-| Category | Scope | Speed | When to Run |
-|----------|-------|-------|-------------|
-| Unit | Single function / method / class; all dependencies mocked or stubbed | < 1s total | Every commit (`make test`) |
-| Integration | Multiple components; real database / HTTP server / file I/O | Seconds | Pre-merge (`make test-integration`), CI |
-| End-to-End | Full user flow across module boundaries | Minutes | Nightly / pre-release, CI on `main` |
+Arrange 准备输入、替身和前置状态；Act 执行被测操作；Assert 核对结果及副作用。三段用空行区分，断言段只写断言。
 
-**Rule**: The default test command runs only unit tests; integration and E2E tests have separate explicit commands. Commands below use Makefile names; an existing task runner may provide equivalent behavior without adding a Makefile.
+## 5. 替身
 
-## 3. Test File Organization
+外部依赖通过消费方接口或协议注入，通常返回具体类型。单测用数据库替身，集成测试用临时真实库。外部 HTTP 在边界模拟；内部 service 只替换下游依赖。时间注入时钟，文件系统用临时目录或接口替身。简单替身手写，复杂接口按需生成。保留被测模块的真实实现。
 
-- Test files live alongside the code they test, following the language / framework convention.
-- Test helpers shared across files go in a dedicated test utility module (e.g., `testUtils.ts`, `testutil.py`, `TestHelper.java`) within the same package or a `tests/` directory.
-- Integration and E2E tests are placed in a separate directory (e.g., `tests/integration/`, `tests/e2e/`), not mixed with unit tests.
-- Never create test files without a corresponding source file (or a clear cross-module integration scope).
+## 6. 错误
 
-### Language-Specific Conventions
+验证预期的错误类型或业务码，API 响应对照[错误码注册表](error-codes.md)。必须失败的场景断言实际发生错误；契约允许多种结果时逐一验证允许的结果。只有文案本身是契约时才断言精确文字。
 
-Language-specific file organization, naming, and patterns are defined in dedicated convention documents:
+## 7. 测试数据
 
-- Go: [go-testing.md](golang/go-testing.md) — Makefile targets, build tags, httptest patterns
-- Go: [go-style.md](golang/go-style.md) — naming, errors, interfaces, concurrency idioms
-- Go: [go-tools.md](golang/go-tools.md) — lint, format, vulnerability scan, hot reload, SQL migrations
+用有合法默认值、可按用例覆盖的工厂或 builder 生成数据；测试及同包 helper 自包含。业务阈值用具名常量。禁止生产数据或生产数据库连接。
 
-Web and client modules: follow the framework's convention (co-located test files or a mirrored directory), stay consistent within the module, and still comply with §2–§12 of this document.
+## 8. CI 失败
 
-## 4. Naming Conventions
+保留失败退出码，禁止用 `|| true` 或跳过失败用例制造绿灯。确需独立隔离已知不稳定用例时，关联 issue 或有负责人的 TODO。不提交生成的覆盖率报告及测试产物。
 
-### 4.1 Test Function Names
+## 9. 覆盖率
 
-Use descriptive names that state the **scenario and expected outcome**:
+| 层次 | 本规范默认下限 |
+|---|---|
+| 业务逻辑、middleware / interceptor | 各 80% |
+| HTTP / API handler | 70% |
+| Repository | 单测 60%，另用集成测试验证数据访问 |
+| 支付、认证、数据完整性等关键逻辑 | 目标 90% 以上 |
 
-```
-test_<function>_<scenario>_<expectedResult>
-```
+按模块度量并在 CI 汇报，检查改动文件的适用门槛；改动文件覆盖率下降时标记 PR 复核，即使模块总覆盖率上升。每项覆盖须有能识别行为回归的断言。
 
-Or use the framework's descriptive string style:
+## 10. 集成测试
 
-```
-describe("function", () => {
-  it("returns conflict when email is duplicate", ...);
-  it("returns created when input is valid", ...);
-});
-```
+覆盖 handler → service → repository → 数据库、middleware 链或真实 HTTP 端点。用 Testcontainers、`docker-compose.test.yml` 或等效入口自动配置临时依赖。所有写入共用测试事务时逐测回滚。被测服务自行提交或使用独立连接时，隔离库/schema 或清理测试数据；仅在用例仍彼此独立时才可按套清表。
 
-### 4.2 Test File Names
+## 11. 项目命令
 
-Follow the language / framework convention. Pick one pattern per module and stay consistent.
+已有 runner 记录等效命令映射。无既有入口的新模块用 Makefile 提供 `test`（仅单测）、`test-cover`（单测及覆盖率）、`check`（格式、lint、单测），按适用套件提供 `test-integration` 与 `test-e2e`。缺少套件不能记为检查通过。
 
-| Language | Convention | Example |
-|----------|-----------|---------|
-| Go | `<source>_test.go` | `user_test.go` |
-| TypeScript / JavaScript | `<source>.test.<ext>` or `<source>.spec.<ext>` | `user.test.ts` |
-| Python | `test_<source>.py` | `test_user.py` |
-
-## 5. Test Structure (Arrange-Act-Assert)
-
-Every test must follow the **AAA** pattern:
-
-1. **Arrange** — Set up inputs, mocks, and preconditions.
-2. **Act** — Execute the function / method under test.
-3. **Assert** — Verify outcomes and side effects.
-
-Separate each section with blank lines. No logic in `Assert` beyond assertions.
-
-## 6. Mocking and Test Doubles
-
-### 6.1 When to Mock
-
-| Dependency | Mock or Real |
-|------------|-------------|
-| Database (unit tests) | Mock |
-| Database (integration tests) | Real (test container / Docker) |
-| External HTTP services | Mock (use interface + mock implementation) |
-| Internal service layer | Mock downstream dependencies |
-| Time | Mock (inject clock function or use fixed time) |
-| File system | Use temp directories for real FS tests, or mock FS interface |
-
-### 6.2 General Mocking Rules
-
-- Define interfaces / protocols for all external dependencies. Accept interfaces, return concrete types.
-- Mock dependencies, never the module under test.
-- Use hand-written mocks for simple cases. Use generated mocks for complex interfaces.
-- Prefer mocking at the boundary (HTTP layer, service interface) rather than at the internal function level.
-
-## 7. Error Testing
-
-When testing error paths:
-
-- Assert the **error type** or **error code**, not the error message string (messages may change).
-- Distinguish "must fail" (hard assertion) from "may fail" (soft assertion) based on test intent.
-- Always verify that the error code returned to the client matches [error-codes.md](./error-codes.md).
-
-## 8. Test Data
-
-### 8.1 Factories over Fixtures
-
-- Use factory functions to create test data, not static fixture files.
-- Factories allow customization per test case via optional overrides or builder patterns.
-- Default factory values must be valid and self-consistent.
-
-### 8.2 Rules
-
-- Never use production data in tests.
-- Never hard-code magic values — use named constants or factory defaults.
-- Test data must be self-contained within the test or test helper.
-
-## 9. Coverage
-
-### 9.1 Minimum Coverage
-
-| Layer | Minimum Coverage |
-|-------|-----------------|
-| Business logic (service / use-case) | 80% |
-| HTTP / API handlers | 70% |
-| Data access (repository) | 60% (unit) / covered by integration |
-| Middleware / interceptors | 80% |
-
-These are **floors, not ceilings**. Critical business logic (payments, auth, data integrity) should target 90%+.
-
-### 9.2 Coverage Rules
-
-- Coverage is measured per-module and reported in CI.
-- PRs that decrease coverage on modified files are flagged for review.
-- Coverage without meaningful assertions is worse than no coverage — don't game the numbers.
-
-## 10. Integration Tests
-
-### 10.1 Scope
-
-Integration tests verify that multiple layers work together correctly:
-
-- Full stack (handler → service → repository → database)
-- Middleware chain
-- API endpoint with real HTTP server
-
-### 10.2 Database Handling
-
-- Use test containers (Docker) or an ephemeral database for integration tests.
-- Each test suite runs in a transaction that is rolled back after the test — no test persists data.
-- Alternatively, truncate all tables before each test suite (not between every test — too slow).
-
-### 10.3 Environment
-
-- Integration tests MUST NOT require manual setup (e.g., manually starting a database).
-- Provide a `docker-compose.test.yml` or use test containers that auto-provision dependencies.
-- CI pipelines run integration tests; local runs are opt-in.
-
-### 10.4 Separation
-
-- Integration tests must be clearly separated from unit tests (separate directory, build tag, or test runner configuration).
-- The default `make test` target MUST NOT run integration tests.
-
-## 11. Test Execution
-
-### 11.1 Makefile Targets
-
-New modules without an established task runner use the Makefile targets below. Existing modules MUST provide equivalent behavior through their declared runner; retain their command names and document the mapping rather than introducing a parallel toolchain. Only add integration/E2E targets when those test categories apply; a missing suite is not a successful check.
-
-```makefile
-test:              # Run unit tests only
-test-cover:        # Run unit tests with coverage report
-test-integration:  # Run integration tests (requires Docker / DB)
-test-e2e:          # Run end-to-end tests
-check:             # fmt + lint + test (pre-commit)
-```
-
-### 11.2 CI Pipeline
-
-```
-PR pipeline:
-  lint → test → test-integration → coverage report
-
-Main branch pipeline:
-  lint → test → test-integration → test-e2e → coverage report
-```
-
-Integration and E2E tests MUST NOT be part of the default `test` target.
-
-## 12. Prohibited Patterns
-
-- ❌ Tests that depend on execution order or shared mutable state
-- ❌ Using `sleep` / `time.Sleep` to wait for async results (use channels, callbacks, futures, or polling with timeout)
-- ❌ Mocking the module under test (mock dependencies only)
-- ❌ Ignoring test failures in CI (`|| true` on test commands)
-- ❌ Committing generated coverage reports or test artifacts
-- ❌ Asserting on error message strings instead of error codes / error types
-- ❌ Using production database connections in tests
-- ❌ Skipping failing tests without a linked issue / TODO comment
-- ❌ Writing tests that only verify mock interactions without asserting business outcomes
-- ❌ Testing private/internal functions by breaking encapsulation (test through public API)
-
-## 13. Pre-Review Checklist
-
-Before submitting code for review:
-
-- [ ] All new functions / methods have corresponding tests
-- [ ] Tests follow AAA pattern with clear separation
-- [ ] Test names describe scenario and expected outcome
-- [ ] Both success and error paths are tested
-- [ ] No `sleep` for synchronization
-- [ ] Integration tests are separated from unit tests
-- [ ] Coverage meets minimum thresholds on changed files
-- [ ] Test data uses factories, not hard-coded magic values
-
-## 14. Summary
-
-**Requirement-traceable tests + deterministic execution + clear naming + isolated state = trustworthy test suite.**
-
-This convention is an organization-wide mandatory standard. All new code must comply; existing systems migrate incrementally when touching related logic.
+PR 流程依次运行 lint、单测、适用集成测试并报告覆盖率。主分支在报告前增加适用的 E2E。

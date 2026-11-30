@@ -1,77 +1,15 @@
-# Flutter / Dart Tooling Convention v1.0
+# Dart 与 Flutter 工具链
 
-> Applies to: 所有 Flutter / Dart 模块 | Goal: 统一格式化、静态分析、代码生成与依赖工具，让本地与 CI 一致
+在项目已有任务入口提供 `fmt`、`lint`、`test`、`check`；采用代码生成时加 `gen`。CI 的 `check` 依次验证格式、分析结果和测试。
 
-For the full convention index, see [../../SKILL.md](../../SKILL.md).
-
-风格见 [flutter-style.md](flutter-style.md)。本篇定工具链。
-
-先识别模块类型：纯 Dart 包使用 Dart 命令和已采用的 lint/test 配置；Flutter 应用或插件使用 Flutter 命令。代码生成仅适用于实际采用生成器的模块，平台发布要求仅作用于对应目标平台。
-
-## 1. Toolchain
-
-| 关注点 | 工具 | 命令 |
+| 任务 | 纯 Dart | Flutter 应用或插件 |
 |---|---|---|
-| 格式化 | **dart format** | `dart format --set-exit-if-changed .` |
-| 静态分析 | **dart analyze** / **flutter analyze** | 纯 Dart：`dart analyze`；Flutter：`flutter analyze` |
-| 自动修复 | **dart fix** | `dart fix --apply` |
-| 代码生成 | **build_runner** | `dart run build_runner build --delete-conflicting-outputs` |
-| 测试 | **dart test** / **flutter test** | 纯 Dart：`dart test`；Flutter：`flutter test`；见 [flutter-testing.md](flutter-testing.md) |
-| 依赖 | **pub** | 纯 Dart：`dart pub get`；Flutter：`flutter pub get`；`pubspec.lock` 入库 |
+| 取依赖 / 查过时包 | `dart pub get` / `dart pub outdated` | `flutter pub get` / `flutter pub outdated` |
+| 格式化 / CI 只检查 | `dart format .` / `dart format --output=none --set-exit-if-changed .` | 同左 |
+| 分析 / 测试 | `dart analyze` / `dart test` | `flutter analyze` / `flutter test --coverage` |
+| 自动修复 | `dart fix --dry-run` 查看适用修复，`dart fix --apply` 应用 | 同左 |
 
-## 2. analysis_options.yaml
-
-启用严格 lint 规则集，CI 中零告警通过。以下为 Flutter 配置；纯 Dart 使用项目采用的 Dart 规则集，不引入 Flutter 专属依赖或规则：
-
-```yaml
-include: package:very_good_analysis/analysis_options.yaml
-# 或官方 package:flutter_lints/flutter.yaml
-
-analyzer:
-  language:
-    strict-casts: true
-    strict-raw-types: true
-  errors:
-    invalid_annotation_target: ignore   # freezed 常见
-
-linter:
-  rules:
-    prefer_const_constructors: true
-    require_trailing_commas: true
-    avoid_print: true
-```
-
-- 推荐 **very_good_analysis**（更严格）或官方 **flutter_lints**。
-- 对应模块的 `dart analyze` / `flutter analyze` 在 CI 阻断；告警视为错误。
-
-## 3. Code Generation
-
-- freezed / json_serializable / riverpod / go_router_builder 用 `build_runner` 生成。
-- 生成文件按项目统一策略提交或 gitignore，二选一保持一致。
-- 改注解后重跑 `build_runner build --delete-conflicting-outputs`。
-
-## 4. Dependencies
-
-- `pubspec.yaml` 固定关键依赖版本范围；`pubspec.lock` 入库保证可复现。
-- 区分 `dependencies` 与 `dev_dependencies`。
-- 定期用 `dart pub outdated`（纯 Dart）或 `flutter pub outdated`（Flutter）审查升级。
-
-## 5. Unified Commands
-
-以下为采用代码生成的 Flutter 模块示例。纯 Dart 模块将 `lint` / `test` 分别替换为 `dart analyze` / `dart test`，覆盖率使用项目已采用的 Dart 收集方式；未采用生成器时省去 `gen`，已有任务运行器保留等价入口。
-
-```makefile
-fmt:    ; dart format .
-lint:   ; flutter analyze
-gen:    ; dart run build_runner build --delete-conflicting-outputs
-test:   ; flutter test --coverage
-check:  fmt lint test
-```
-
-## 6. Checklist
-
-- [ ] `dart format --set-exit-if-changed` + 模块对应的 `dart analyze` / `flutter analyze` 零告警。
-- [ ] `analysis_options.yaml` 启用适用的严格 lint；Flutter 可选 very_good_analysis / flutter_lints，纯 Dart 不引入 Flutter 规则。
-- [ ] 使用生成器时，生成文件策略统一，改注解后重跑 build_runner。
-- [ ] `pubspec.lock` 入库。
-- [ ] 提供统一命令入口。
+- 在 `analysis_options.yaml` 用适用的严格规则，CI 阻断分析告警。纯 Dart 沿用 Dart 规则集，Flutter 可用 `package:flutter_lints/flutter.yaml` 或更严格的 very_good_analysis。按项目启用 `strict-casts`、`strict-raw-types`、`avoid_print`、`prefer_const_constructors`；格式交给 SDK。仅在所用生成器版本确有误报时局部抑制 `invalid_annotation_target`。
+- 使用 freezed、json_serializable、Riverpod 或 go_router_builder 的注解生成时，修改源定义后执行 `dart run build_runner build`。旧版需 `--delete-conflicting-outputs` 时先核实冲突目标均为可再生文件。按[代码组织约定](flutter-style.md)处理生成结果。
+- 在 `pubspec.yaml` 声明支持的 SDK / 关键依赖版本范围，区分运行依赖和 `dev_dependencies`。可部署应用提交 `pubspec.lock` 以重现版本；发布供其他项目依赖的库通常不提交自身锁文件，应验证支持的依赖范围。[Pub 锁文件约定](https://dart.dev/tools/pub/private-files)
+- 纯 Dart 的覆盖率复用项目已采用的收集方式；Flutter 的分类与覆盖门槛见[测试规范](flutter-testing.md)。

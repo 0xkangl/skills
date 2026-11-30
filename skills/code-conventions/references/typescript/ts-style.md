@@ -1,124 +1,20 @@
-# TypeScript / JavaScript Style Convention v1.0
+# TypeScript / JavaScript 编码风格
 
-> Applies to: 所有 TypeScript 与 JavaScript 模块 | Goal: 用类型表达契约、避免 `any`、保持不可变，写出类型安全且地道的 TS/JS 代码
+适用于 TS 和 JS。命名、组织与设计沿用[通用编码风格](../coding-style.md)及[设计模式](../patterns.md)。
 
-For the full convention index, see [../../SKILL.md](../../SKILL.md).
+## 类型与边界
 
-在通用 [coding-style.md](../coding-style.md) 与 [patterns.md](../patterns.md) 之上扩展。本目录覆盖 **TypeScript 与 JavaScript**（JS ⊂ TS，§7 列 JS 专属约定）。工具见 [ts-tools.md](ts-tools.md)，测试见 [ts-testing.md](ts-testing.md)，安全见 [ts-security.md](ts-security.md)。
+- 给导出函数、共享工具和公共方法标注参数与返回类型。局部明显的类型交给推断，重复的对象形状抽成具名类型。React 组件的 JSX 返回类型按 [React 约定](../react/react-style.md)推断。
+- 可扩展或需声明合并的对象契约用 `interface`，联合、交叉、元组、映射及工具类型用 `type`。封闭选项优先字面量联合，如 `'admin' | 'member'`；外部互操作要求运行时枚举时沿用相应表示。
+- 外部输入和捕获的异常按 `unknown` 处理，使用 schema、类型守卫或 `instanceof Error` 收窄；应用代码避免 `any` 和未经验证的断言。类型由调用者输入决定时用泛型。
+- 不改写入参。用 `Readonly<T>`、`readonly T[]` 或 `ReadonlyArray<T>` 表达只读契约，常量数据用 `as const`。spread 和 `Readonly` 都只处理一层，更新嵌套值时复制实际变更的路径。
 
-## 目录
+## 运行时行为
 
-- [1. Types on Public APIs](#1-types-on-public-apis)
-- [2. interface vs type](#2-interface-vs-type)
-- [3. Avoid any](#3-avoid-any)
-- [4. Immutability](#4-immutability)
-- [5. Error Handling](#5-error-handling)
-- [6. Modules & Misc](#6-modules--misc)
-- [7. JavaScript 文件（JSDoc / 纯运行时）](#7-javascript-文件jsdoc--纯运行时)
-- [8. Checklist](#8-checklist)
+- 异步流程优先 `async/await`。需要恢复或转换错误时才捕获；保留原错误，或在运行环境支持时用 `throw new Error(message, { cause: error })` 增加上下文。
+- 新模块优先 ESM 与具名导出；保留框架要求的 default export 和已发布模块接口。优先 `const`，重新赋值用 `let`，禁用 `var`。用严格等号 `===` / `!==`，可空访问和默认值用 `?.` / `??`。
+- 生产代码使用[结构化日志](../observability.md)，不保留调试用 `console.log`。
 
-## 1. Types on Public APIs
+## JavaScript 文件（JSDoc / 纯运行时）
 
-- 导出函数、共享工具、公共类方法 MUST 标注参数与返回类型。
-- 局部显而易见的变量交给类型推断，不冗余标注。
-- 重复出现的内联对象形状抽成具名 `type` / `interface`。
-
-```typescript
-interface User {
-  firstName: string
-  lastName: string
-}
-
-export function formatUser(user: User): string {
-  return `${user.firstName} ${user.lastName}`
-}
-```
-
-## 2. interface vs type
-
-- `interface`：对象形状、可被扩展 / 实现的契约。
-- `type`：联合、交叉、元组、映射类型、工具类型。
-- 字面量联合优于 `enum`（除非需与外部互操作）：`type Role = 'admin' | 'member'`。
-
-## 3. Avoid `any`
-
-- 应用代码**避免** `any`——它关闭类型检查。
-- 外部 / 不可信输入用 `unknown`，再安全收窄。
-- 类型随调用者变化时用泛型。
-
-```typescript
-// Bad
-function getErrorMessage(error: any) { return error.message }
-
-// Good
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unexpected error'
-}
-```
-
-## 4. Immutability
-
-用 spread 做不可变更新，入参用 `Readonly` 表达不修改：
-
-```typescript
-function updateUser(user: Readonly<User>, name: string): User {
-  return { ...user, name }
-}
-```
-
-- 常量数据用 `as const`；只读集合用 `ReadonlyArray<T>` / `readonly T[]`。
-- 不原地 `push` / 改写入参；返回新数组 / 对象。
-
-## 5. Error Handling
-
-`async/await` + `try/catch`，把 `unknown` 错误安全收窄：
-
-```typescript
-async function loadUser(id: string): Promise<User> {
-  try {
-    return await fetchUser(id)
-  } catch (error: unknown) {
-    logger.error('load user failed', error)
-    throw new Error(getErrorMessage(error))
-  }
-}
-```
-
-- `catch` 变量类型是 `unknown`，先 `instanceof Error` 再用。
-- 不吞错；需换语义时包装并保留 `cause`：`new Error(msg, { cause: error })`。
-
-## 6. Modules & Misc
-
-- 用 ESM `import` / `export`；优先具名导出，避免无意义 default 导出。
-- 生产代码**无 `console.log`**，用结构化日志库（见 [observability.md](../observability.md)）。
-- 用 `===` / `!==`，不用 `==`；用 `const` 优先、`let` 次之，禁 `var`。
-- 可空访问用可选链 `?.` 与空值合并 `??`。
-
-## 7. JavaScript 文件（JSDoc / 纯运行时）
-
-`.js` / `.jsx` 文件（无法迁移 TS 时）：
-
-- 用 **JSDoc** 在关键边界补类型，提升可读性与 IDE 提示；保持与运行时行为一致。
-- 启用 `// @ts-check` 让 tsc 校验 JSDoc 类型。
-- 其余风格（命名、不可变、错误处理、无 `console.log`）与 TS 一致。
-
-```javascript
-// @ts-check
-/**
- * @param {{ firstName: string, lastName: string }} user
- * @returns {string}
- */
-export function formatUser(user) {
-  return `${user.firstName} ${user.lastName}`
-}
-```
-
-## 8. Checklist
-
-- [ ] 导出 API 标注参数 / 返回类型；局部交给推断。
-- [ ] 用 `interface`/`type` 区分得当，字面量联合优于 `enum`。
-- [ ] 应用代码无 `any`，外部输入用 `unknown` 收窄。
-- [ ] 不可变更新（spread / `Readonly` / `as const`），不改写入参。
-- [ ] `catch (e: unknown)` 安全收窄，不吞错。
-- [ ] ESM 具名导出，无 `console.log`，用 `===` / `const`。
-- [ ] `.js` 文件用 JSDoc + `@ts-check`。
+在 `.js` / `.jsx` 的公共边界写与运行时一致的 JSDoc（如 `@param`、`@returns`），已接入 TS 检查的 JS 文件必须由项目级 `checkJs` 或逐文件的 `// @ts-check` 覆盖；确认 CI 实际检查了目标文件。命名、不可变更新、错误处理及日志规则与 TS 共用。[工具配置](ts-tools.md)

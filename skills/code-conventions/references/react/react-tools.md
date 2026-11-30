@@ -1,60 +1,8 @@
-# React Tooling Convention v1.0
+# React 工具链
 
-> Applies to: 所有 React 项目 | Goal: 在 TS 工具链之上补 React 专属的构建、lint 与测试工具配置
+包管理、TSConfig、基础 lint 与格式化沿用 [TS/JS 工具链](../typescript/ts-tools.md)。
 
-For the full convention index, see [../../SKILL.md](../../SKILL.md).
-
-React 共用 TypeScript 工具链——tsconfig / Prettier / 包管理见 [ts-tools.md](../typescript/ts-tools.md)。本篇只补 React 专属部分。
-
-## 1. Build Tooling
-
-| 场景 | 工具 |
-|---|---|
-| SPA / 库 | **Vite**（快、原生 ESM、Fast Refresh） |
-| SSR / 全栈 | **Next.js**（App Router）/ Remix |
-| 测试运行器 | **Vitest**（配 Vite）/ Jest（配 Next/CRA） |
-
-- 新 SPA 用 Vite；新全栈应用用 Next.js App Router。
-- 利用 **Fast Refresh** 保持组件状态热更新——保持组件纯净（顶层只导出组件）以免热更新失效。
-
-## 2. ESLint for React
-
-在 TS ESLint 基础上加 React 专属插件：
-
-```js
-import reactHooks from 'eslint-plugin-react-hooks'
-import reactRefresh from 'eslint-plugin-react-refresh'
-
-export default [
-  {
-    plugins: { 'react-hooks': reactHooks, 'react-refresh': reactRefresh },
-    rules: {
-      ...reactHooks.configs.recommended.rules,   // Hook 规则 + 依赖数组校验
-      'react-refresh/only-export-components': 'warn',
-    },
-  },
-]
-```
-
-- `eslint-plugin-react-hooks` 强制 Hook 调用规则与 `exhaustive-deps`。
-- 新项目用 React 19+ 的新 JSX transform，无需 `import React`。
-
-## 3. Test Setup
-
-- 组件测试用 **React Testing Library** + Vitest/Jest，配 `jsdom` 环境。
-- 网络边界用 **MSW**；详见 [react-testing.md](react-testing.md)。
-- 在 setup 文件统一引入 `@testing-library/jest-dom` 匹配器。
-
-```ts
-// vitest.config.ts
-export default defineConfig({
-  test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },
-})
-```
-
-## 4. Checklist
-
-- [ ] TS 工具链遵循 ts-tools.md；本项目按场景选 Vite / Next。
-- [ ] ESLint 启用 react-hooks（含 exhaustive-deps）与 react-refresh 规则。
-- [ ] 组件纯净以保 Fast Refresh 生效。
-- [ ] 测试环境 jsdom + RTL + jest-dom 匹配器，网络用 MSW。
+- **构建**。本规范的新全栈应用默认 Next.js App Router；React Router 的框架模式也是现行选择，已有 Remix 应用按其版本维护。新 SPA 和独立组件库默认使用 Vite；项目已选框架时沿用其构建工具。依据应用路由、取数及渲染需求选型。[React 应用选型](https://react.dev/learn/creating-a-react-app)
+- **JSX 与热更新**。React 19 要求现代 JSX transform，无需专为 JSX 导入 React。使用 Fast Refresh 的模块保持组件纯净，将非组件导出拆出可能影响状态保留的热更新边界。
+- **Lint**。在项目的 flat config 中启用 `eslint-plugin-react-hooks` 的兼容 recommended preset，检查 `rules-of-hooks` 与 `exhaustive-deps`；使用 Fast Refresh 时选适配框架的 `eslint-plugin-react-refresh` 配置，启用 `react-refresh/only-export-components`，按框架允许其约定导出。
+- **组件测试**。React Testing Library 配项目的 Vitest（Vite 常用）或 Jest（既有 Next/CRA 常用），DOM 单测使用 jsdom。Vitest 可在 `test` 中设 `environment: 'jsdom'` 和 `setupFiles: ['./src/test-setup.ts']`；在 setup 中引入 `@testing-library/jest-dom/vitest`。Jest 默认全局 expect 则在 `setupFilesAfterEnv` 引入 `@testing-library/jest-dom`。网络拦截与断言见[组件测试](react-testing.md)。

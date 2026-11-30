@@ -1,362 +1,95 @@
-# Observability Convention v1.0
+# 日志与可观测性
 
-> Applies to: All modules (server, web, client, dev tools) | Goal: Standardize logging, tracing, and diagnostic output so logic flows are analyzable and incidents are locatable
+新代码按以下约定记录决策和系统边界，既有代码在相关变更时逐步对齐。
 
-For the full convention index, see [../SKILL.md](../SKILL.md).
+## 1. 日志契约
 
-## 目录
+需要用同一请求或工作流的日志回答发生了什么、在哪里、结果与原因。HTTP 头和指标端点见 [HTTP 契约](http-constitution.md)。
 
-- [1. Design Principles](#1-design-principles)
-- [2. Log Format](#2-log-format)
-- [3. Log Levels](#3-log-levels)
-- [4. Logic Positions](#4-logic-positions)
-- [5. Correlation (traceId)](#5-correlation-traceid)
-- [6. Data Protection](#6-data-protection)
-- [7. CLI and Batch Tool Logging](#7-cli-and-batch-tool-logging)
-- [8. Client-Specific Notes](#8-client-specific-notes)
-- [9. Metrics and Distributed Tracing](#9-metrics-and-distributed-tracing)
-- [10. Implementation Checklist](#10-implementation-checklist)
-- [11. Summary](#11-summary)
+## 2. 格式与字段
 
-## 1. Design Principles
+### 2.1 输出
 
-- **Structured over free text**: Logs must be machine-parseable (JSON or key-value text), not ad-hoc `printf` strings.
-- **Traceable**: Every log line in a request/workflow path must carry a correlation ID (`traceId`).
-- **Actionable**: Logs exist to answer *what happened, where, and why* — not to narrate every line of code.
-- **Safe**: Never log secrets, credentials, tokens, or full PII.
-- **Consistent**: Field names and levels are uniform across modules so operators can search across services.
+- 服务及常驻 worker 默认把结构化 JSON 写到 stdout；本地开发可用可解析的键值文本。用 `LOG_FORMAT=json|text` 选择。特定环境可按模块配置输出目的地。
+- CLI 默认以 text 写 stderr，stdout 留给报告、路径或管道数据。
 
-HTTP-specific observability (header `X-Request-Id`, `/metrics` endpoint) is defined in [HTTP Constitution](http-constitution.md) §7 and §9. This document covers **application-level logging at logic positions**.
+### 2.2 字段
 
-## 2. Log Format
+| 字段 | 约束 |
+|---|---|
+| `timestamp`、`level`、`message` | 必填。UTC ISO 8601，精确到毫秒；级别见 §3。消息用稳定的小写 `domain: event`（如 `payment: authorized`），变量单列字段。 |
+| `module`、`component` | 必填。`module` 保留真实模块或仓库名及连字符；`component` 用小写下划线，如 `api_client`。 |
+| `operation` | 建议填写，用小写下划线命名动作，如 `authorize_payment`。 |
+| `traceId` | 请求及工作流必填，由上下文自动附加；客户端离线日志最迟在上传前补齐。 |
+| `userId`、`entityId` | 按需使用不敏感 ID（也可按领域用 `orderId`）。禁止邮箱、手机号、可用于登录的会话凭据。 |
+| `outcome`、`errorCode` | 分支用 `success`、`failure`、`skipped`；错误带[业务或系统码](error-codes.md)。 |
+| `elapsedMs`、`done`、`total` | 操作、外呼或批次完成时记耗时（毫秒），长任务记进度。 |
 
-### 2.1 Format Selection
-
-Logs MUST be machine-parseable. Two formats are supported:
-
-| Format | When to use | Configuration |
-|--------|-------------|---------------|
-| JSON | Production, aggregators (ELK, Datadog, CloudWatch) | `LOG_FORMAT=json` (default) |
-| Text | Local development, `stdout` inspection | `LOG_FORMAT=text` |
-
-### 2.2 Base Fields
-
-Every log entry MUST include these fields:
-
-| Field | Required | Description | Example |
-|-------|----------|-------------|---------|
-| `timestamp` | Yes | ISO 8601 UTC with milliseconds | `2026-06-06T08:30:00.123Z` |
-| `level` | Yes | Log severity (see §3) | `info` |
-| `message` | Yes | Short human-readable summary of the event | `payment: authorized` |
-| `traceId` | Yes* | Request/workflow correlation ID | `a1b2c3d4-...` |
-| `module` | Yes | Originating workspace module name | `user-service`, `api-gateway` |
-| `component` | Yes | Package, layer, or file area (lowercase with underscores) | `payment_service`, `api_client` |
-| `operation` | Recommended | Function or business action name (lowercase) | `authorize_payment`, `create_order` |
-
-*Client offline logs may defer `traceId` until sync; must attach one before upload.
-
-**Naming rules:**
-
-- All **field names** use camelCase (`traceId`, `elapsedMs`, `orderId`).
-- `component` and `operation` values use lowercase with underscores (e.g., `payment_service`, `authorize_payment`); normalize a package path such as `api/client` to `api_client`.
-- `module` MUST preserve the actual module/repo name, including its existing hyphens (e.g., `user-service`, `api-gateway`), NOT the template name (e.g., not `server`). Do not rename a module merely to fit a log-field style.
-- `message` uses a lowercase `domain: event` prefix — `location: geocode ok`, `cache: get`, `prayer: official missing, fallback to calculated`. Keep it a stable literal; variables belong in fields, not interpolated into the message.
-
-### 2.3 Context Fields
-
-Additional context fields (add as needed):
-
-| Field | When to include |
-|-------|-----------------|
-| `userId` | When the action is user-scoped (never log email/phone as identifier) |
-| `entityId` | When acting on a domain entity (`orderId`, `sessionId`) |
-| `elapsedMs` | Elapsed wall-clock after completing an operation, an external call, or a whole CLI command / batch run |
-| `done` / `total` | Progress counters on long-running batch work (see §7.3) |
-| `errorCode` | On business or system errors (align with [error-codes.md](./error-codes.md)) |
-| `outcome` | `success` / `failure` / `skipped` for branch decisions |
-
-### 2.4 Format Examples
-
-**JSON format** (`LOG_FORMAT=json`):
+字段名统一 camelCase。示例：
 
 ```json
-{
-  "timestamp": "2026-06-06T08:30:00.123Z",
-  "level": "info",
-  "message": "payment: authorized",
-  "traceId": "7f3e2a1b-9c8d-4e5f-a6b7-c8d9e0f1a2b3",
-  "module": "user-service",
-  "component": "payment_service",
-  "operation": "authorize_payment",
-  "orderId": "ord_123",
-  "elapsedMs": 142,
-  "outcome": "success"
-}
+{"timestamp":"2026-06-06T08:30:00.123Z","level":"info","message":"payment: authorized","module":"order-service","component":"payment_service","operation":"authorize_payment","traceId":"7f3e2a1b-9c8d-4e5f-a6b7-c8d9e0f1a2b3","elapsedMs":98,"outcome":"success"}
 ```
 
-**Text format** (`LOG_FORMAT=text`):
+## 3. 级别
 
-```text
-2026-06-06T08:30:00.123Z info payment: authorized traceId=7f3e2a1b-9c8d-4e5f-a6b7-c8d9e0f1a2b3 module=user-service component=payment_service operation=authorize_payment orderId=ord_123 elapsedMs=142 outcome=success
-```
+| 级别 | 判据 |
+|---|---|
+| error | 系统失败向上传播、需要干预，例如未处理异常。每条失败路径只记录一次 error。 |
+| warn | 已吸收的基础设施失败、重试、补偿、乐观锁冲突、限流或预期业务拒绝。记录原因与后续动作。 |
+| info | 状态转移、第三方网络调用、改变返回语义的分支或汇总结果。 |
+| debug | 未改变结果的内部路径、缓存命中、计算中间值、逐行处理。高频事件聚合或降至 debug。 |
 
-### 2.5 Output
+生产默认 `info`，在启动时从 `LOG_LEVEL` 读取。排查时改配置并重启，结束后恢复；不在代码写死 debug 或增加运行时动态切换。
 
-| Process type | Destination | Why |
-|-------------|-------------|-----|
-| Long-running service (HTTP server, worker, consumer) | **stdout** | The runtime (Docker, systemd, Kubernetes) routes stdout to the appropriate sink |
-| CLI / batch tool | **stderr** | stdout is reserved for the command's own output (see §7.5) |
+## 4. 记录位置
 
-Module configs MAY override the destination for specific environments, but the table above is the baseline.
+### 4.1 请求、探针与任务边界
 
-## 3. Log Levels
+- 共享中间件记录所有入站请求的开始与完成，包括认证拒绝和异常。入口以 info 记录方法、路径或操作、关键 ID、已脱敏的路径与查询参数、限长 JSON `requestBody`。令牌认证只记录适用头是否存在（如 `authorizationPresent`、`internalTokenPresent`，缺失也记 false），不据此推断认证结果。
+- 出口以 info 记录方法、路径、`statusCode`、`outcome` 和 `elapsedMs`；成功与失败响应的 `responseBody` 和业务结果仅在 debug 记录。所有记录复用上下文的 `traceId`。
+- **探针例外**：`/health`、`/health/*` 和配置的 liveness/readiness 在所有级别抑制例行出入站、载荷及依赖成功日志。仅对非 2xx、超时或异常记 error，附关联 ID、探针名或路径、可用的状态、耗时和脱敏诊断。可用性由指标（如 `http_requests_total`）记录。
+- 定时任务与后台作业在开始、结束记 info，含名称、批大小、完成耗时与结果。消息接收和 ack/nack 记 info，含 topic/队列、消息 ID、结果。
 
-| Level | Use when | Examples |
-|-------|----------|----------|
-| `error` | Operation failed; requires attention or retry | DB connection lost, unhandled exception, external API 5xx |
-| `warn` | Degraded but recoverable: an upstream/infrastructure failure that was absorbed (fallback taken, error swallowed), or a business rule rejection | Retry attempt, rate limit hit, provider returned non-2xx and fallback was used, cache read failed and was treated as a miss, validation rejected by rule |
-| `info` | Significant business events and state transitions | Entity created/updated, workflow step completed, auth success |
-| `debug` | Diagnostic detail for development/troubleshooting | Branch taken, cache hit/miss, computed intermediate values |
+### 4.2 业务与数据访问
 
-**Choosing between `info` and `debug` — one line:**
+- 状态变化记 info，含实体 ID、原状态 `from`、新状态 `to` 和原因。影响结果的分支有单条记录或汇总；幂等跳过记 info、键标识与 `outcome=skipped`，补偿或回滚原因记 warn。
+- 自有数据库、缓存、队列的日常查询与事务提交/回滚记 debug，含操作、实体标识或事务范围；不得记录带值原始 SQL。已吸收的存储失败或冲突记 warn，记录操作、原因与降级路径。
+- 预期 4xx 默认记 warn，含错误码、安全消息与上下文 ID；Go 已定义的哨兵按自身 LogLevel 记录；非预期 5xx 记 error，服务端可附已脱敏堆栈。
 
-> Classify failures as `warn` or `error` using the table first. For remaining events, a successful third-party network call or a change in response semantics (mode switch, fallback without an upstream failure, a learned/derived value that alters the answer) → `info`. In-process flow detail → `debug`.
+### 4.3 外部调用
 
-**Infrastructure boundary:** self-owned infrastructure (your own database, cache, queue) is *not* a third-party upstream. Routine access logs at `debug`; failures log at `warn` when absorbed, `error` when propagated.
+每次第三方尝试在调用前记 info，含目标服务、HTTP 方法、主机/路径、操作、超时、脱敏参数与限长 JSON 请求体。完成时记录目标、操作、耗时、结果和实际收到的 HTTP `statusCode`；超时或传输失败记录错误类别。成功用 info，失败按 §3 用 warn/error；重试附尝试次数。响应载荷与解析结果只在 debug 记录，关联与探针规则同上。
 
-**Rules:**
+## 5. 关联 ID
 
-- Production default: `info`. Enable `debug` only via environment/config, never hard-coded.
-- The level is fixed at process start via `LOG_LEVEL`. To troubleshoot production, set `LOG_LEVEL=debug`, restart, and set it back when done. Do **not** build runtime dynamic level switching.
-- One `error` per failure path — log at the point you handle or propagate the error, not at every wrapper.
-- Do not use `info` for high-frequency loops (per-row, per-tick). Aggregate or use `debug`.
+- 边界接收并回传有效的 `X-Request-Id` UUID，缺失或无效时生成。所有下游 HTTP 调用转发同一头，客户端从响应头取值用于同一操作。业务日志从 `ctx`、AsyncLocalStorage、MDC 等上下文自动取 `traceId`。无请求上下文的启动、退出和独立 CLI 见 §7。
+- 消息封套顶层携带 `traceId`，与 `eventType`、`timestamp`、`data` 并列。发布方沿用请求 ID，无请求的任务生成 ID；消费者及所有扇出、后续 HTTP/消息继续传播。收到了缺少 ID 的消息时生成一个并记 warn。
 
-## 4. Logic Positions
+## 6. 脱敏与载荷
 
-Log at **decision points** and **boundaries**, not on every statement.
+| 数据 | info / warn / error | debug |
+|---|---|---|
+| 密码、密钥、token、会话凭据、认证头、完整卡号或证件号 | 所有级别禁止。健康或金融数据仅保留不透明 ID。 | 同左 |
+| 精确位置等准标识符 | 省略或降低精度，例如位置取约 1 km。 | 在允许的排查窗口可记录原始准标识符，仍须排除任何级别都禁止的内容。 |
+| 客户端 IP、用户自由文本 | 省略。 | 排查时可记录，敏感内容仍禁止。 |
+| 堆栈 | 仅服务端。 | 仅服务端。 |
 
-### 4.1 Entry and Exit (Boundaries)
+- URL 可能带密钥。只记经脱敏的 host 和 path；查询参数单独按允许列表转为结构化字段。路径参数、请求体、响应体均在序列化前按级别脱敏。
+- 每份 JSON body 默认最多 **8 KiB 序列化 UTF-8**，项目可显式覆盖。过大时输出有界预览、`bodyTruncated: true`，已知原始大小则附 `bodyBytes`；整条日志保持合法 JSON。文件、multipart、二进制和流只记类型与已知大小。
+- 先判断级别再采集，限制读取、缓冲和序列化。保留原请求/响应流；采集失败不得影响请求。不得直接输出原始头或未筛选对象。
 
-| Position | Level | What to log |
-|----------|-------|-------------|
-| HTTP handler / API route entry | `info` | Method, path (or operation name), key input IDs, sanitized path/query parameters and bounded JSON `requestBody` (§6.3); auth-header presence when token auth is used |
-| HTTP handler exit | `info` | Method, path (or operation name), HTTP `statusCode`, outcome, `elapsedMs` |
-| HTTP response result | `debug` | Sanitized, bounded JSON `responseBody` (§6.3), including error results |
-| Background job / cron start & end | `info` | Job name, batch size, `elapsedMs`, outcome |
-| Message consumer receive & ack/nack | `info` | Topic/queue, message ID, outcome |
+## 7. CLI 与批处理
 
-**Backend request logging is required.** Use shared middleware / hooks to record entry and completion on success and failure, including authentication rejection and unhandled errors. All entry, exit, and response-result logs MUST carry the same context-derived `traceId` (= `X-Request-Id`, §5). For token-authenticated endpoints, record whether each applicable auth header was supplied, e.g. `authorizationPresent` / `internalTokenPresent` as booleans; include `false` when absent. Presence does not imply successful authentication. Never log header values or token contents.
+复用服务 logger，直接从 `LOG_LEVEL`、`LOG_FORMAT` 初始化，不因无关的数据库等配置缺失阻止子命令。独立命令通常没有 `traceId`；服务内后台任务按 §5 生成。沿用字段命名与脱敏规则。
 
-**Health checks log only errors.** Apply this to `/health`, `/health/*`, and any configured liveness/readiness probe routes. Suppress routine entry, exit, payload, and dependency-success logs at every level, including `debug`. If a health check fails (non-2xx, timeout, or exception), log the error with `traceId`, probe name/path, status when available, `elapsedMs`, and sanitized diagnostic context. Probe availability is tracked by metrics (`http_requests_total`, see §9).
+- 开始以 info 记 `cmd` 和关键参数；完成记 `total`、`done`、`failed`、`elapsedMs`。下载、第三方请求、embedding 批次等跨网操作逐项记 info 和进度；本地解析、入库逐项记 debug，末尾一次汇总。
+- 单项失败后继续时记 warn，含 item、进度，按需加 `batch`、`file`。中止时保留可定位的条目、批次和进度，将错误交入口写 stderr 一次。
 
-### 4.2 Business Logic (Service / Use-Case Layer)
+## 8. 客户端
 
-| Position | Level | What to log |
-|----------|-------|-------------|
-| State transition | `info` | Entity ID, `from` -> `to` state, reason |
-| Business rule branch | `info` or `debug` | Which branch was taken and why (`outcome: skipped`) |
-| Idempotency / duplicate detection | `info` | Key ID, `outcome: skipped` |
-| Compensation / rollback | `warn` | What was rolled back and trigger reason |
+离线日志本地缓冲，在同步时关联 ID。界面展示安全消息，技术诊断放服务端；UI 热路径用异步或批量日志。崩溃报告包含关联 ID、应用版本和最近 N 条相关日志。SDK 与 sink 配置维护在模块的 `docs/specs/`；Go 请求日志中间件位于 `internal/middleware/logger.go`，见 [Go 项目结构](golang/go-project.md)。
 
-### 4.3 External Calls
+## 9. 指标与分布式追踪
 
-| Position | Level | What to log |
-|----------|-------|-------------|
-| Before outbound call | `info` | Target service, HTTP method, host/path, operation, timeout, sanitized request parameters and bounded JSON `requestBody` (§6.3) |
-| After outbound call (success) | `info` | Target, operation, HTTP `statusCode`, `elapsedMs`, `outcome: success` |
-| After outbound call (failure) | `error` or `warn` | Target, operation, HTTP `statusCode` when received, `elapsedMs`, sanitized error, retry count |
-| Outbound response result (success or failure) | `debug` | Target, operation, sanitized and bounded JSON `responseBody` (§6.3) |
-
-Every third-party service call MUST log its request and completion, including non-2xx responses, timeouts, and transport failures. All related logs reuse the initiating request/job's context-derived `traceId`; forward it as `X-Request-Id` (§5). Record status codes only when a response exists; otherwise identify the timeout/transport error. Measure elapsed time for each attempt, with attempt/retry context when retrying. Response bodies and parsed business results belong at `debug`, including on failure; keep status, timing, and sanitized error summaries at the levels above. Health-check calls follow §4.1's error-only rule.
-
-### 4.4 Data Access
-
-| Position | Level | What to log |
-|----------|-------|-------------|
-| Query affecting user-visible outcome | `debug` | Operation name, entity type/ID — **not** raw SQL with values |
-| Transaction commit/rollback | `debug` | Scope (operation name), `outcome` |
-| Data store call failed but was absorbed (treated as miss, retried, degraded) | `warn` | Operation name, entity type, sanitized error |
-| Optimistic lock / conflict | `warn` | Entity ID, conflict type |
-
-Own database, cache, and queue access is in-process infrastructure, not a third-party upstream — routine access stays at `debug` per §3. Only failures and outcome-changing events rise to `warn`/`info`.
-
-### 4.5 Errors
-
-| Position | Level | What to log |
-|----------|-------|-------------|
-| Expected business error (mapped to 4xx) | `warn` | `errorCode`, sanitized `message`, context IDs |
-| Unexpected system error (mapped to 5xx) | `error` | `errorCode`, sanitized `message`, stack trace (server only) |
-| Swallowed/recovered error | `warn` | What was recovered and fallback taken |
-
-## 5. Correlation (traceId)
-
-`traceId` is the single correlation ID that ties all logs in a request/workflow together. It maps to the `X-Request-Id` HTTP header (see [HTTP Constitution](http-constitution.md) §7.1).
-
-### 5.1 Generation and Propagation
-
-| Role | Rule |
-|------|------|
-| **Server** | Generate or propagate `traceId` at the HTTP boundary via the `X-Request-Id` header. If the client provides `X-Request-Id`, use it as `traceId`; otherwise generate one. Include it in every downstream log and outbound request header. |
-| **Web / Client** | Read `X-Request-Id` from API response headers; use it as `traceId` in client-side logs for the same user action. |
-| **Async work** | Pass `traceId` into background jobs, queue messages, and async tasks — never lose correlation mid-flow. |
-| **Cross-module** | When module A calls module B, B's logs must share A's `traceId`. |
-
-**Carry `traceId` through the context, never by hand.** Every logging call in a request/workflow path MUST take the ambient context (`ctx`, `AsyncLocalStorage`, MDC, or the language equivalent), and the logger MUST extract `traceId` from it and attach it automatically. Business code never passes `traceId` as an explicit field — manual threading is how lines end up uncorrelated. Startup and shutdown logs, which have no context, are the only exception.
-
-### 5.2 Synchronous Inter-Service Calls
-
-When service A makes an HTTP call to service B, A MUST forward `X-Request-Id` in the outbound request header. B reads it, uses it as `traceId` in all its logs, and returns it in the response header.
-
-```
-Client --> Service A (user-service) --> Service B (payment-service)
-
-Headers on every hop:
-  X-Request-Id: 7f3e2a1b-9c8d-4e5f-a6b7-c8d9e0f1a2b3
-```
-
-All logs across both services share the same `traceId` (excerpts below show correlation fields; actual entries also include all required fields from §2.2):
-
-```json
-// Service A log
-{ "traceId": "7f3e2a1b-...", "module": "user-service", "component": "api_client", "operation": "call_payment", "message": "payment: call completed", "target": "payment-service", "elapsedMs": 142, "outcome": "success" }
-
-// Service B log
-{ "traceId": "7f3e2a1b-...", "module": "payment-service", "component": "payment_service", "operation": "authorize_payment", "message": "payment: authorized", "orderId": "ord_123", "elapsedMs": 98, "outcome": "success" }
-```
-
-Searching any log aggregator for `traceId=7f3e2a1b-...` returns the complete chain from both services.
-
-### 5.3 Asynchronous / Message Queue Calls
-
-When service A publishes an event and service B consumes it asynchronously, the message payload MUST carry `traceId` as a top-level field. B extracts it and uses it as `traceId` in all logs for that consumption.
-
-**Message envelope (required field):**
-
-```json
-{
-  "traceId": "7f3e2a1b-9c8d-4e5f-a6b7-c8d9e0f1a2b3",
-  "eventType": "order.created",
-  "timestamp": "2026-06-06T08:30:00.123Z",
-  "data": { "orderId": "ord_123" }
-}
-```
-
-**Propagation rules:**
-
-| Role | Rule |
-|------|------|
-| **Publisher** | When the publish originates from an HTTP request, reuse the request's `traceId`. When it originates from a background job or cron, generate a new `traceId` for the job and attach it to all published messages. |
-| **Consumer** | Extract `traceId` from the message envelope. Use it in all logs produced during consumption. If the consumer makes further outbound calls (HTTP or message), forward the same `traceId`. |
-| **Multiple consumers** | If one event is consumed by multiple services, all consumers share the same `traceId` — enabling full fan-out tracing. |
-| **Missing traceId** | If a message arrives without `traceId`, the consumer MUST generate one and log a `warn` noting the gap. Never proceed without a `traceId`. |
-
-## 6. Data Protection
-
-### 6.1 Never log, at any level
-
-- Passwords, API keys, tokens, session secrets, encryption keys, raw authentication headers
-- Full credit card numbers, government IDs
-- Unsanitized or unbounded request/response payloads (§6.3 defines bounded, sanitized JSON logging)
-- Health or financial data beyond opaque IDs
-
-**Upstream URLs can carry credentials.** When an outbound provider takes its API key in the query string, log `host` and `path` only and drop the query string wholesale. Never log an assembled URL that may embed a key. Log only allowlisted, sanitized query parameters separately as structured JSON fields (§6.3).
-
-### 6.2 Graded by level
-
-Quasi-identifiers are not banned outright — they are gated by level:
-
-| Data | At `info` and above | At `debug` |
-|------|--------------------|------------|
-| Precise geolocation and other quasi-identifiers | Coarsen (e.g. round coordinates to ~1 km) or omit | Raw value allowed |
-| Client IP | Omit | Allowed |
-| User-supplied free text (search terms, message content) | Omit | Allowed |
-| Stack traces | Server only; never in production-facing client builds | Server only |
-
-`debug` is off in production by default (§3), so these allowances only take effect inside a deliberate troubleshooting window. Even at `debug`, redact known sensitive fields when inspecting payloads.
-
-### 6.3 Request and response payloads
-
-- Log path/query parameters as structured JSON objects. For JSON requests and responses, capture a sanitized JSON value under `requestBody` / `responseBody`; response bodies and parsed results are logged only at `debug`. Apply §6.1's bans and §6.2's level-specific rules before logging any parameters or payloads.
-- Bound each logged body to **8 KiB of serialized UTF-8 by default**, or the project's explicit limit. Redact first, then enforce the limit; for oversized bodies emit a bounded preview with `bodyTruncated: true` and the original byte count (`bodyBytes`) when known. Keep the log entry valid JSON; never emit a raw truncated JSON fragment.
-- Use bounded capture / serialization; do not read or buffer an unbounded body solely for logging. For non-JSON payloads (files, multipart, binary, streams), log content type and known size only. Capturing logs must preserve the request/response stream and must not break request handling if capture or serialization fails.
-- Check the log level before capturing or serializing response payloads so disabled `debug` logging does not incur payload-copying work. Never dump raw headers, credentials, or unfiltered objects as a shortcut.
-
-## 7. CLI and Batch Tool Logging
-
-Applies to command-line tools, importers, migration scripts, and one-shot batch jobs — anything an operator runs directly rather than a request path.
-
-### 7.1 Setup
-
-- **Same logger as the service.** Construct it with the same logger module the service uses; do not hand-roll a second logging path.
-- **Read the environment directly.** Initialize from `LOG_LEVEL` / `LOG_FORMAT` env vars rather than the service's full config loader — subcommands that never touch the database must not be blocked by unrelated required config (e.g. `DATABASE_URL`).
-- **Defaults differ from the service:** `LOG_FORMAT` defaults to `text` (a human reads it locally); services default to `json`.
-- **Logs go to stderr** (§2.5).
-
-### 7.2 Command skeleton
-
-Every command logs two mandatory lines:
-
-| Position | Level | What to log |
-|----------|-------|-------------|
-| Command start | `info` | `cmd` name and the key parameters |
-| Command end | `info` | Result counts (`total`, `done`, `failed`) and `elapsedMs` |
-
-### 7.3 Progress granularity
-
-Follows the §3 judgement rule:
-
-| Work item | Level | Notes |
-|-----------|-------|-------|
-| Per-item work crossing the network boundary (downloads, third-party API calls, embedding batches) | `info` | Include `done` / `total` progress counters and `elapsedMs` |
-| Per-item in-process or own-database work (file parsing, row upsert) | `debug` | Close with a single `info` summary |
-| One item failed, the command continues | `warn` | Include the item identity and the current progress |
-| The command aborts on error | — | The last log before the abort MUST carry locating context (which item, which batch, progress so far). Return the error to the entry point and let it write to stderr — do not double-log it |
-
-### 7.4 Fields and correlation
-
-- `traceId` does not apply — there is no request chain. A background job running *inside* a service still generates one (§5.3).
-- §2.2 naming and §6 data protection apply unchanged.
-- Additional vocabulary: `cmd`, `total`, `done`, `failed`, `elapsedMs`, `batch`, `file`.
-
-### 7.5 Command output is not logging
-
-A command's human-facing product (a comparison summary, a report path, JSON meant to be piped) goes to **stdout** via the command's own printer and is outside this convention. Keeping it off stderr is exactly what makes both streams usable.
-
-## 8. Client-Specific Notes
-
-| Concern | Guideline |
-|---------|-----------|
-| Offline / batch upload | Buffer structured logs locally; attach `traceId` on sync |
-| User-visible errors | Log the technical detail server-side; show sanitized message in UI |
-| Performance | Avoid synchronous logging on UI hot paths; use async/batched sinks |
-| Crash reports | Include `traceId`, app version, and last N correlated log entries |
-
-Module-specific logger setup (SDK choice, sink config) lives in each module's `docs/specs/` and MUST conform to this convention. Go services implement request logging in `internal/middleware/logger.go` (see [go-project.md](golang/go-project.md)).
-
-## 9. Metrics and Distributed Tracing
-
-- **Metrics** (QPS, latency, error rate): Required for HTTP services — see [HTTP Constitution](http-constitution.md) §9.
-- **Distributed tracing**: When a tracing backend (OpenTelemetry, Jaeger, etc.) is enabled, the W3C `traceparent` header propagates alongside `X-Request-Id`. Logs and spans must share the same correlation ID (`traceId` = `X-Request-Id` value).
-- Logging complements metrics/tracing — it does not replace them.
-
-## 10. Implementation Checklist
-
-When adding or modifying business logic:
-
-- [ ] Backend HTTP requests log entry and completion, including rejection/error paths, with method/path, sanitized parameters and bounded JSON request body, status/outcome, and `elapsedMs`; response bodies/results appear only at `debug`
-- [ ] Every branch that affects outcome has a log (or a single summary log with `outcome`)
-- [ ] Third-party calls log request parameters/JSON body, completion status (when available), and `elapsedMs`; response bodies/results appear only at `debug`, with retry context per attempt
-- [ ] Failures follow §3: `warn` for absorbed infrastructure failures or expected business rejections, `error` for propagated system failures
-- [ ] `traceId` is present on all logs in the request path, taken from the context rather than passed by hand
-- [ ] Token-authenticated endpoints log applicable auth-header presence as booleans, never header values
-- [ ] Health checks produce only error logs; routine entry/exit/payload and dependency-success logs are suppressed at all levels
-- [ ] No sensitive data in any field; quasi-identifiers (IP, precise coordinates, user text) are coarsened or omitted above `debug`; JSON payloads are sanitized and size-bounded per §6.3
-- [ ] Field names follow camelCase and match this convention
-- [ ] `module` preserves the actual module/repo name; `component` and `operation` use lowercase with underscores; `message` uses a stable `domain: event` prefix
-- [ ] CLI commands log start/end with `elapsedMs`, write logs to stderr, and keep command output on stdout
-
-## 11. Summary
-
-**Structured fields + correlation ID + logs at logic boundaries = debuggable production systems.**
-
-This convention is an organization-wide mandatory standard. All new code must comply; existing systems migrate incrementally when touching related logic.
+HTTP 服务记录 QPS、延迟与错误率，`/metrics` 的监听方式见 [HTTP 契约](http-constitution.md)。使用 OpenTelemetry 等时同时传播 `traceparent` 与请求 UUID。沿用 SDK 的 trace/span ID，把请求 UUID 作为 span 属性关联日志：上游 trace 可已存在，W3C trace-id 要求 32 位小写十六进制。[W3C Trace Context](https://www.w3.org/TR/trace-context/)

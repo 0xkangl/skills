@@ -1,315 +1,88 @@
-# HTTP Constitution v1.0
+# HTTP API 契约
 
-> Applies to: All HTTP services / microservices / external APIs | Goal: Standardize API design for consistency, maintainability, performance, and observability
+新服务采用以下约定。已有服务保留已发布的字段、状态与行为，需要破坏兼容性时走版本迁移。业务码、平台请求头与令牌是本项目约定。
 
-## 目录
+## 1. 路由与兼容性
 
-- [1. Design Principles](#1-design-principles)
-- [2. HTTP Fundamentals](#2-http-fundamentals)
-- [3. Request Convention](#3-request-convention)
-- [4. Response Structure](#4-response-structure)
-- [5. Pagination](#5-pagination)
-- [6. Database Convention](#6-database-convention)
-- [7. Headers](#7-headers)
-- [8. Idempotency](#8-idempotency)
-- [9. Observability](#9-observability)
-- [10. Route Prefixes & API Versioning](#10-route-prefixes--api-versioning)
-- [11. Security](#11-security)
-- [12. Prohibited Patterns](#12-prohibited-patterns)
-- [13. Pre-Launch Checklist](#13-pre-launch-checklist)
-- [14. Summary](#14-summary)
+| 接口面 | 调用方 | 认证 |
+|---|---|---|
+| `/api/v1` | Web 或移动端，如 `GET /api/v1/users` | 受保护端点使用用户 Bearer JWT |
+| `/admin/v1` | 管理员与运营 | 用户 Bearer JWT，并检查管理权限 |
+| `/internal/v1` | 服务间调用 | `X-Internal-Token`，与接收服务的 `INTERNAL_TOKEN` 比对；见[配置](configuration.md) |
 
-## 1. Design Principles
+业务路由按 `/{surface}/{version}/{resource}` 组织。`/health`、`/metrics`、`/webhooks` 独立于业务前缀。同版本可增加可选请求字段或客户端可忽略的响应字段；新增必填输入也属破坏性变更；删除字段、改变既有类型或语义要启用新版本（如 `/api/v2`），在迁移期间保留旧版本。
 
-- **Consistency**: Follow unified structure and naming conventions
-- **Semantic clarity**: Use HTTP methods and status codes correctly
-- **Observability**: Every request must be traceable via `X-Request-Id` (see §7.1)
-- **Security**: Never expose internal implementation details
-- **Backward compatibility**: Breaking changes are not allowed
+## 2. 方法与状态
 
-## 2. HTTP Fundamentals
+| 方法 | 用途 | 协议幂等性 |
+|---|---|---|
+| GET | 读取 | 是 |
+| POST | 创建或执行业务动作 | 无保证 |
+| PUT | 按请求表示创建或替换目标资源状态 | 是 |
+| PATCH | 按声明的补丁格式部分修改 | 取决于操作，无通用保证 |
+| DELETE | 删除 | 是；重试可能返回不同状态码 |
 
-**Method Semantics (mandatory):**
+避免 `POST /getUser`、`/updateUser`、`/deleteUser` 一类绕开方法语义的 CRUD 路由。旧接口若用 PUT 实现部分更新，保留其已发布行为，通过新端点或版本迁移。[HTTP 语义](https://www.rfc-editor.org/rfc/rfc9110.html) · [PATCH](https://www.rfc-editor.org/rfc/rfc5789.html)
 
-| Method | Semantics | Idempotent |
-|--------|-----------|------------|
-| GET | Retrieve | Yes |
-| POST | Create / Action | No |
-| PUT | Full / Partial update | Conditional |
-| DELETE | Delete | Yes |
+成功用适合操作的 200、201 或 204；客户端错误常用 400、401、403、404、409、429；服务端错误常用 500、503。204 和对 HEAD 的响应不发送正文。
 
-**Prohibited:** `POST /getUser`, `POST /updateUser`, `POST /deleteUser`
+## 3. 请求与时间
 
-**Status Codes:** Success 200/201/204; Client errors 400/401/403/404/409; Server errors 500/503
+- 普通 JSON 用 UTF-8 和 `application/json`；请求和响应的 JSON 字段名统一用 camelCase；请求只含业务字段，避免额外的 `{"data":{}}` 包装。JSON Merge Patch 使用 `application/merge-patch+json`，对于对象，省略成员表示保留，值为 null 表示移除。其他 PATCH 媒体类型按各自契约处理。[JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html)
+- API 请求和响应中的时间点统一用 UTC ISO 8601、以 Z 结尾，推荐毫秒精度，如 `2026-03-30T20:00:00.123Z`。使用 `createdAt`、`updatedAt`、软删除用 `deletedAt`。禁止无时区本地字符串、混合格式或默认返回数值时间戳。高性能内部接口可在说明理由并约定单位后使用毫秒时间戳。
 
-**Content-Type:** `application/json; charset=utf-8`
+## 4. 响应
 
-## 3. Request Convention
+有 JSON 正文的成功响应为 `{"code":0,"message":"ok","data":{}}`。错误使用业务码、安全消息及按契约提供的字段详情，例如 `{"code":1001,"message":"parameter error","details":"email invalid"}`。完整码段及 HTTP 映射见[错误码注册表](error-codes.md)。
 
-### 3.1 Request Body
+## 5. 分页与排序
 
-- Request bodies must contain only business data — no extra wrappers (e.g., `{"data": {}}`)
-- PUT = full replacement / partial update
-- Omitting a field = no change; `null` = clear the value
+| 模式 | 请求示例 | 成功信封的 data |
+|---|---|---|
+| 默认页码 | `?page=1&pageSize=20` | `{"list":[],"pagination":{"page":1,"pageSize":20,"total":0,"hasMore":false}}` |
+| 游标 | `?cursor=…&limit=20` | `{"list":[],"nextCursor":null,"hasMore":false}`（末页游标按既有契约表示） |
 
-### 3.2 Field Naming
+- 列表端点返回分页结构和 `hasMore`。页码从 1 开始，pageSize 上限为 100，游标 limit 也须设上限；避免深 OFFSET。可用固定顺序或接受白名单内的 `sortBy=createdAt&order=desc`。
+- 将筛选、排序、页边界传给 repository，在数据库执行 `LIMIT/OFFSET` 或游标条件加 `LIMIT`。只取本页，判断后续页最多多取一条；`total` 用数据库聚合。禁止在任一应用层先取全量结果再切页。
+- 排序必须稳定且有索引，必要时加唯一的第二排序键。按 ID 降序可用 `WHERE id < :lastId ORDER BY id DESC`；按 `created_at DESC, id DESC` 时，游标和比较条件都须包括这两项。
 
-- camelCase is mandatory at the API layer (`userName` yes; `user_name` no)
-- Mixed naming styles are prohibited
+## 6. 数据库字段
 
-### 3.3 Time Format (mandatory)
+表和列用 snake_case，如 `order_items`、`created_at`、`updated_at`。主键默认 `id`（自增或雪花 ID）。页码模式偏移量为 `(page - 1) * pageSize`。分页、排序列建立匹配的索引。
 
-- **API**: ISO 8601 ending with `Z`, milliseconds recommended (`2026-03-30T20:00:00.123Z`)
-- **Request body**: Same ISO 8601 format required (`"startAt": "2026-03-30T20:00:00Z"`)
-- **Field naming**: createdAt (creation) | updatedAt (update) | deletedAt (soft delete)
+| UTC 时间点存储 | 约定 |
+|---|---|
+| PostgreSQL | `created_at`、`updated_at` 用 `TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()`；默认值仅用于插入，更新时维护 `updated_at`。时间点禁用无时区 timestamp。 |
+| MySQL | 用 `DATETIME(3) NOT NULL`，写入前在应用层转换为 UTC（Go 如 `time.Now().UTC()`），连接设 `SET time_zone = '+00:00'`。DATETIME 不记录时区；TIMESTAMP 会随会话时区转换，取值范围按数据库版本核对。 |
 
-Prohibited: `"2026-03-30 12:00:00"` | `"03/30/2026"` | `1711800000` (timestamps prohibited by default)
+数据库与会话统一 UTC，后端产生 UTC 时间，前端按 API 提供的 Z 时间点解析。仅表示营业时间、日历墙上时间等本地业务值时可用 TIME 等对应类型。
 
-## 4. Response Structure
+## 7. 请求头
 
-### 4.1 Success
+- **关联**：每个响应回传 `X-Request-Id`。可接受的客户端 UUID 原样传播；缺失或无效则由服务或网关生成。向下游服务透传，结构化日志的 `traceId` 取同一请求 ID；启用分布式追踪时同时传播 W3C `traceparent`。见[日志规范](observability.md)。
+- **用户认证**：`Authorization: Bearer <token>`。
+- **客户端标识**：所有 `/api/v1` 请求须带 `X-Client-Platform`（ios、android、web）及 `X-Client-Version`（项目要求三段数字，`^\d+\.\d+\.\d+$`，如 1.2.0）。缺失或非法返回 400 / 1001。`/internal/v1`、`/admin/v1`、探针、指标、webhook 豁免此校验。
+- **语言协商**：使用标准 `Accept-Language`，如 `zh-Hans,zh;q=0.9,en;q=0.8`。缺失、无法解析或无匹配项时回落到已配置的 `DEFAULT_LOCALE`，不返回 400。按质量权重和实际随服务发布的翻译集合匹配，选择候选时排除 q=0。记录并使用解析后的内容 locale；支持集取自翻译资源，无需另一环境变量。
 
-```json
-{ "code": 0, "message": "ok", "data": {} }
-```
+| 请求标签 | 本项目的内容 locale |
+|---|---|
+| zh-Hans 及带该文字子标签的变体；zh-CN、zh-SG | zh-Hans |
+| zh-Hant 及带该文字子标签的变体；zh-TW、zh-HK、zh-MO | zh-Hant |
+| 仅 zh | 默认中文文字 zh-Hans |
+| en 或 en-* | en |
 
-### 4.2 Error
+## 8. 幂等写入
 
-```json
-{ "code": 1001, "message": "parameter error", "details": "email invalid" }
-```
+仅在已认证写端点且客户端传入 `Idempotency-Key` 时启用；匿名端点、无键请求和 GET/HEAD 走正常流程。键接受任一有效 UUID，推荐小写带连字符的 v7；格式错返回 400 / 4091。
 
-### 4.3 Error Code Ranges
+| 同一调用方和操作范围内的状态 | 动作 |
+|---|---|
+| 首次请求 | 原子占用键并关联请求内容；2xx 时持久化可重放响应。 |
+| 同内容已完成 | 重放原状态、可重放响应头和正文，加 `X-Idempotent-Replayed: true`；本次请求的关联头按 §7 设置。 |
+| 仍在执行或同键不同内容 | 返回 409 / 4090。 |
+| 已确认失败且没有已提交副作用 | 删除占用，允许原键重试。 |
+| 业务写入可能成功、响应保存失败 | 从持久化操作结果核实状态再恢复，避免重做已提交写入。 |
 
-| Range | Category | HTTP Status Range |
-|-------|----------|-------------------|
-| 1000–1999 | Parameter | 400 |
-| 2000–2999 | Authentication | 401, 403, 409, 429 |
-| 3000–3999 | Authorization | 403 |
-| 4000–4999 | Business | 400, 403, 404, 409 |
-| 5000+ | System | 500 |
+## 9. 指标与安全
 
-See [error-codes.md](./error-codes.md) for the full registry.
-
-### 4.4 Compatibility Principles
-
-- Add fields: allowed
-- Remove fields: prohibited
-- Change types: prohibited
-
-## 5. Pagination
-
-### 5.1 Offset (default)
-
-`GET /resources?page=1&pageSize=20`
-
-```json
-{ "code": 0, "data": { "list": [], "pagination": { "page": 1, "pageSize": 20, "total": 100, "hasMore": true } } }
-```
-
-**Sorting:** `GET /resources?sortBy=createdAt&order=desc`
-
-**Rules:** `page` starts at 1, `pageSize` <= 100, `hasMore` is required. Sorting is optional — the server MAY use a fixed sort order instead of accepting client-specified `sortBy`/`order`.
-
-### 5.2 Cursor (high-performance)
-
-`GET /resources?cursor=xxx&limit=20`
-
-```json
-{ "code": 0, "data": { "list": [], "nextCursor": "xxx", "hasMore": true } }
-```
-
-### 5.3 Rules
-
-- **Database-side pagination required:** For database-backed paginated displays and list endpoints, filtering, sorting, and page boundaries MUST be applied in the database query (`LIMIT` / `OFFSET` or a cursor predicate with `LIMIT`). Pass pagination inputs to the repository; return only the requested page, with at most one extra row to determine `hasMore`.
-- **No application-side full-result pagination:** Never fetch all matching records and then slice, skip/take, or paginate them in a handler, service, or repository implementation. If `total` is required, use a database-side count or equivalent aggregate rather than loading all rows.
-- **Stable sort required:** `ORDER BY created_at DESC, id DESC`
-- **Prohibited:** No pagination structure, paginated results without sorting, unbounded pageSize
-
-## 6. Database Convention
-
-- **Naming:** snake_case (e.g., `users`, `created_at`, `order_items`)
-- **Primary key:** `id` (auto-increment or snowflake ID); Timestamps: `created_at`, `updated_at`
-- **Offset pagination:** `LIMIT :pageSize OFFSET (:page-1)*:pageSize`; Cursor (recommended): `WHERE id < :last_id ORDER BY id DESC LIMIT :limit`
-- Pagination and sort columns must be indexed
-- **Prohibited:** Deep pagination (large offset), sorting without indexes
-
-### Database Time Storage
-
-Core principle: Database storage must always represent a UTC point in time.
-
-**PostgreSQL (mandatory):**
-
-```sql
-created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
-updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
-```
-
-`TIMESTAMP WITHOUT TIME ZONE` is prohibited.
-
-**MySQL (mandatory):**
-
-```sql
-created_at DATETIME(3) NOT NULL
-updated_at DATETIME(3) NOT NULL
-```
-
-- Application layer uses `time.Now().UTC()`, database connection sets `SET TIMEZONE 'UTC'`
-- `TIMESTAMP` type is not recommended (inconsistent automatic timezone conversion, range limited to 1970–2038, many implicit behaviors)
-
-| Feature | PostgreSQL | MySQL |
-|---------|-----------|-------|
-| Recommended type | timestamptz | DATETIME(3) |
-| Stores UTC | Yes | Yes (application-enforced) |
-| Automatic timezone conversion | Yes | Conditional (only for TIMESTAMP) |
-
-### End-to-End Time Flow
-
-Database (UTC session) -> Backend (`time.Now().UTC()`) -> API (ISO 8601 Z) -> Frontend (use as-is)
-
-### Special Cases (exceptions allowed)
-
-- Pure local-time business logic (business hours / calendars): `TIME` type is acceptable
-- High-performance internal APIs: Millisecond timestamps `1711800000000` are acceptable with documented justification
-
-### Time Prohibited
-
-- Storing local time (e.g., `2026-03-30 12:00:00`)
-- Returning times without timezone offset in API responses (e.g., `2026-03-30T12:00:00` without offset)
-- Mixing time formats
-
-## 7. Headers
-
-### 7.1 Correlation Header
-
-```
-X-Request-Id: <uuid>
-```
-
-- **Client responsibility**: If the client sends `X-Request-Id`, the server MUST accept and propagate it. If the client does not send one, the server (or edge gateway) MUST generate one.
-- **Propagation**: The server MUST include `X-Request-Id` in every response header and forward it to all downstream service calls. This is the single correlation ID used across all modules.
-- **Log field**: Map to the `traceId` field in structured logs (see [Observability Convention](observability.md) §5).
-- **Distributed tracing**: When a tracing backend (OpenTelemetry, Jaeger, etc.) is later adopted, the W3C `traceparent` header is added alongside `X-Request-Id`. They serve different purposes — `X-Request-Id` for request correlation, `traceparent` for span-based tracing.
-
-### 7.2 Auth Header
-
-```text
-Authorization: Bearer <token>
-```
-
-### 7.3 Client Request Headers (required for all `/api/v1` endpoints)
-
-| Header | Required | Description | Valid Values | Example |
-|--------|----------|-------------|--------------|---------|
-| X-Client-Platform | Yes | Client platform | ios, android, web | ios |
-| X-Client-Version | Yes | App version, semantic versioning X.Y.Z | `^\d+\.\d+\.\d+$` | 1.2.0 |
-
-Missing or invalid headers return HTTP 400 with error code 1001. These are end-user client-app headers, so they apply to the public `/api/v1` surface only — `/internal/v1` (service-to-service, authenticated via `X-Internal-Token`), `/admin/v1`, and infra paths (`/health`, `/metrics`, `/webhooks`) are exempt from validation.
-
-### 7.4 Content Negotiation — Language (`Accept-Language`)
-
-Use the **standard** `Accept-Language` header for locale negotiation — do NOT invent a custom `X-Client-Language` header.
-
-```
-Accept-Language: zh-Hans,zh;q=0.9,en;q=0.8
-```
-
-- **Optional**: A missing or unparseable `Accept-Language` is NOT a 400. The server falls back to its configured default locale (e.g. `en`). Only the `/api/v1` client headers in §7.3 are mandatory.
-- **Value format**: BCP 47 language tags / quality-ranked list (RFC 9110 §12.5.4). The server resolves the best match against its **supported locale set**.
-
-**Locale model — prefer content locale (script), not region:**
-
-- The supported set MUST be expressed as **content locales using script subtags** (`zh-Hans`, `zh-Hant`, `en`), because written-language variants (Simplified vs Traditional Chinese) are a *script* distinction, not a *country* one. Region tags (`zh-CN`, `zh-TW`) over-specify and fragment translations.
-- Incoming region tags MUST be normalized to a content locale before matching:
-
-| Incoming (region / legacy) | Normalized content locale |
-|----------------------------|---------------------------|
-| `zh-CN`, `zh-SG`, `zh-Hans-*` | `zh-Hans` |
-| `zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant-*` | `zh-Hant` |
-| `zh` (no script/region) | default Chinese script (`zh-Hans`) |
-| `en-US`, `en-GB`, `en-*` | `en` |
-| unsupported / unmatched | configured default locale |
-
-- The resolved locale is what drives i18n responses and is logged as a context field where relevant. The default locale is configuration (`DEFAULT_LOCALE`, see [configuration.md](./configuration.md)); the supported set is determined by the content locales (translations) the module actually ships, not a separate env var.
-
-## 8. Idempotency
-
-> Prevent duplicate write operations caused by network retries (duplicate orders, duplicate customer creation, etc.).
-
-### Header
-
-```
-Idempotency-Key: <uuid>
-```
-
-- Opt-in: Activated only when the client sends an `Idempotency-Key` header. Requests without it follow the normal flow.
-- Key format: **Any valid UUID** (v7 recommended, lowercase, with hyphens). Invalid format returns `400` + code `4091`.
-
-### Behavior
-
-| Scenario | Behavior |
-|----------|----------|
-| First request (key not found) | Execute handler; on success (2xx) store the response; on failure delete the key |
-| Duplicate request (key already completed) | Return the stored original response (status + headers + body) with an additional `X-Idempotent-Replayed: true` header |
-| Concurrent request (key pending) | Return `409 Conflict` + code `4090` |
-| Same key + different request body | Return `409 Conflict` + code `4090` (prevents key misuse) |
-| Retry after a failed request | Original key has been deleted; the same key can be reused for a new attempt |
-
-### Scope
-
-- The middleware is mounted only on **authenticated** write endpoints — NOT on public (unauthenticated) routes. An unauthenticated client could otherwise flood Redis with arbitrary `Idempotency-Key` values, each persisting a stored response, exhausting cache memory.
-- It only activates for requests carrying the `Idempotency-Key` header. GET/HEAD requests are unaffected but not blocked.
-
-## 9. Observability
-
-- **Structured logging**: Application-level logging at logic positions (levels, fields, where to log) is defined in [Observability Convention](observability.md).
-- **Correlation**: `X-Request-Id` propagation across all services (see §7.1).
-- **Metrics**: Required for HTTP services (QPS, latency, error rate).
-
-**Metrics endpoint (`GET /metrics`):** Controlled by `METRICS_PORT`. When `0`, register `/metrics` on the main HTTP server (`PORT`). When non-zero (e.g. `9090`), serve `/metrics` on a dedicated listener at that port. In both modes, `/metrics` is outside all versioned API prefixes (`/api/v1`, `/admin/v1`, `/internal/v1`) and exempt from client header validation.
-
-## 10. Route Prefixes & API Versioning
-
-Every route is namespaced by **surface** then **version** — `{surface}/{version}/{resource}`. There are three surfaces:
-
-| Prefix | Surface | Consumers | Auth |
-|--------|---------|-----------|------|
-| `/api/v1` | Public API | End-user client apps (mobile / web) | End-user Bearer JWT (§7.2) |
-| `/admin/v1` | Admin API | Operators / admin console | End-user Bearer JWT (§7.2), privileged accounts |
-| `/internal/v1` | Internal service API | Other services (module-to-module) | `X-Internal-Token`, validated against this service's `INTERNAL_TOKEN` (see [configuration.md](./configuration.md) §5) |
-
-- `v1` is the API version. Breaking changes bump the version (`/api/v2`, …) and keep the old version live during migration (§4.4).
-- Infra / operational paths (`/health`, `/metrics`, `/webhooks`) sit outside all versioned prefixes and follow their own rules.
-
-Example: `GET /api/v1/users`
-
-## 11. Security
-
-Enforce HTTPS | Input validation | Never return sensitive data | Prevent SQL injection / XSS
-
-## 12. Prohibited Patterns
-
-- Mixed naming styles
-- Misuse of POST
-- Non-standard response structures
-- Missing `X-Request-Id` propagation
-- Unpaginated list endpoints
-
-## 13. Pre-Launch Checklist
-
-- [ ] Standard HTTP methods
-- [ ] Routes namespaced by surface prefix (`/api/v1` | `/admin/v1` | `/internal/v1`)
-- [ ] Unified response structure
-- [ ] camelCase field names
-- [ ] Pagination convention; database-backed pages are bounded in the database query, never sliced from all records in application memory
-- [ ] snake_case database naming
-- [ ] Time format compliance (ISO 8601 + UTC)
-- [ ] `X-Request-Id` propagation
-- [ ] Logging and monitoring
-- [ ] Complete input validation
-
-## 14. Summary
-
-**Unified structure + correct semantics + stable pagination + observability = production-grade API**
-
-This convention is an organization-wide mandatory standard. All new services must comply; existing systems migrate incrementally.
+每个 HTTP 服务记录 QPS、延迟和错误率。`METRICS_PORT=0` 时在主 `PORT` 提供 `GET /metrics`；非零时使用独立监听（默认 9090）。日志与探针例外见[可观测性](observability.md)。对外使用 HTTPS；按[安全基线](security.md)校验输入、防止注入和 XSS，响应只暴露允许公开的字段。

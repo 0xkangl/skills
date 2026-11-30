@@ -1,189 +1,30 @@
-# Go Input Validation Convention v1.0
+# Go HTTP 输入校验
 
-> Applies to: All Go backend services | Goal: Standardize request parameter validation rules, error formats, and implementation patterns
+Go HTTP 服务使用 `github.com/go-playground/validator/v10`。请求 DTO 归业务包 HTTP 适配器，校验失败经[统一错误出口](go-error-handling.md)写 HTTP 400 / 业务码 1001。[HTTP 契约](../http-constitution.md) · [错误码](../error-codes.md)
 
-This document extends [HTTP Constitution](../http-constitution.md) §4.2–§4.3 and [error-codes.md](../error-codes.md) with Go-specific validation rules. The `ValidateStruct` utility lives in `internal/validator/` (see [go-project.md](go-project.md)). Request DTOs belong to each business package's HTTP adapter. General error-handling idioms are in [go-style.md](go-style.md) §6.
+## 按框架选择入口
 
-## 目录
+| 框架 | 绑定、校验及响应 |
+|---|---|
+| chi | handler 解码 JSON；失败返回 `ErrValidation.WithMsg("invalid request body")`。解码成功调用共享的 `internal/validator.ValidateStruct(v any) *AppError`，有错则写响应并返回。用 `validate:"required,email"` 等 tag。 |
+| Gin | 在共享 `internal/httpx.BindJSON(c, &req) bool` 内调用 `c.ShouldBindJSON(req)`。DTO 用 `binding:"required,email"`；Gin 在绑定时已校验。helper 失败时以 Debug 记录脱敏后的路径与校验诊断，向客户端返回通用 `ErrValidation`，返回 false。handler 直接返回，避免重复解析、校验或写响应。 |
 
-- [1. Validation Library](#1-validation-library)
-- [2. Usage](#2-usage)
-- [3. Standard Validate Tags](#3-standard-validate-tags)
-- [4. Error Response Format](#4-error-response-format)
-- [5. Special Type Handling](#5-special-type-handling)
-- [6. Prohibited Patterns](#6-prohibited-patterns)
+chi 的 `ValidateStruct` 延迟初始化并复用并发安全的 validator 实例，用 `validator.New(validator.WithRequiredStructEnabled())`；使用前注册 JSON 字段名映射以及项目自定义规则。把 `validator.ValidationErrors` 转为统一业务错误，其他调用错误按内部故障处理。Gin 默认配置识别 `binding` 标签；通用客户端消息无需提取字段名，若另行显示字段名需显式配置映射。
 
-## 1. Validation Library
+## 字段与格式
 
-**Mandatory:** All Go services must use `github.com/go-playground/validator/v10`
+| tag | 语义 |
+|---|---|
+| `required` | 必填，按类型判空；标量的 0、false 等零值也会失败。允许显式零值时用可表达是否缺失的类型。 |
+| `email`、`url`、`uuid` | 校验格式。有效 URL 仍需独立检查可访问目标。[安全](go-security.md) |
+| `min=N`、`max=N`、`len=N` | 最小、最大或精确限制。按类型分别表示字符串长度、数值或集合元素数。 |
+| `oneof=ios android web` | 枚举值限制。 |
+| `omitempty` | 字段判空时跳过后续规则；可选字段放首位，不与 required 叠加。 |
 
-## 2. Usage
+规则以逗号组合，如 `validate:"required,min=1,max=100"`。普通字段用 tag，避免逐字段手工重复检查。BIGSERIAL / BIGINT 主键用 `strconv.ParseInt(value, 10, 64)`，并校验业务范围；UUID 校验用于契约定义的 UUID 字段（如外部标识）。
 
-> **Framework applicability**
-> - **chi projects** — use the `validate` tag + manual decode + `ValidateStruct()` from `internal/validator/`, as shown in §2.1–§2.3. This utility applies to chi only.
-> - **gin projects** — use the `binding` tag + `c.ShouldBindJSON()` inside the shared helper. Gin delegates to `go-playground/validator` internally and performs decode + validation in one step; do **not** call `internal/validator` here.
+## 字段消息与特殊输入
 
-Gin example (struct tags use `binding` instead of `validate`):
-
-```go
-type loginRequest struct {
-    Email    string `json:"email" binding:"required,email"`
-    Password string `json:"password" binding:"required,min=8"`
-}
-
-func login(c *gin.Context) {
-    var req loginRequest
-    if !httpx.BindJSON(c, &req) {
-        return
-    }
-    // ...
-}
-```
-
-Business-package handlers bind via `httpx.BindJSON` in `internal/httpx` rather than calling `c.ShouldBindJSON()` directly. The exported helper is shared across module packages; it returns a generic error to the client and logs the validator detail server-side:
-
-```go
-// BindJSON 绑定 JSON；校验失败时返回通用文案，详细错误仅写日志。
-func BindJSON(c *gin.Context, req any) bool {
-    if err := c.ShouldBindJSON(req); err != nil {
-        logger.DebugCtx(c.Request.Context(), "handler", "bind_json", "request validation failed",
-            "path", c.Request.URL.Path,
-            "error", err)
-        response.Error(c, apperror.ErrValidation)
-        return false
-    }
-    return true
-}
-```
-
-// ErrValidation indicates a parameter validation error (1xxx).
-// var ErrValidation = newAppError(400, 1001, "parameter error", slog.LevelInfo)
-
-The `binding` tag shares the same rule syntax as the `validate` tag (§3); gin resolves JSON names automatically, so no JSON-tag mapping registration is needed.
-
-> **Note (gin vs §4):** gin projects return a **generic** validation error (`apperror.ErrValidation`) to avoid leaking field-level detail, deviating from the field-level `message` format in §4. The detailed validator errors are logged server-side only.
-
-### 2.1 Request Struct Tag
-
-Declare validation rules on request structs via the `validate` tag:
-
-```go
-type loginRequest struct {
-    Email    string `json:"email" validate:"required,email"`
-    Password string `json:"password" validate:"required,min=8"`
-}
-```
-
-### 2.2 Handler Invocation
-
-After JSON decoding, call `ValidateStruct()` to perform validation:
-
-```go
-var req loginRequest
-if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-    Error(w, errs.ErrValidation.WithMessage("invalid request body"))
-    return
-}
-
-if err := ValidateStruct(&req); err != nil {
-    Error(w, err)
-    return
-}
-```
-
-### 2.3 ValidateStruct Implementation
-
-Each service provides a `ValidateStruct(v any) *AppError` utility function with the following responsibilities:
-
-- Instantiate via `validator.New(validator.WithRequiredStructEnabled())`
-- Register JSON tag name mapping (error messages use camelCase field names)
-- Convert `validator.ValidationErrors` to a unified `*AppError`
-- Singleton pattern with lazy initialization
-
-## 3. Standard Validate Tags
-
-### 3.1 Common Tags
-
-| Tag | Description | Example |
-|-----|-------------|---------|
-| `required` | Mandatory; zero values rejected | `validate:"required"` |
-| `email` | Valid email format | `validate:"email"` |
-| `url` | Valid URL | `validate:"url"` |
-| `min=N` | Minimum string length / numeric value | `validate:"min=1"` |
-| `max=N` | Maximum string length / numeric value | `validate:"max=100"` |
-| `len=N` | Exact length | `validate:"len=11"` |
-| `oneof=A B C` | Enumerated values | `validate:"oneof=ios android web"` |
-| `uuid` | UUID format | `validate:"uuid"` |
-| `omitempty` | Skip subsequent rules when the field is a zero value | `validate:"omitempty,min=1"` |
-
-> **Note:** Database IDs use BIGSERIAL/BIGINT (int64), not UUID. For ID path parameters, parse with `strconv.ParseInt(..., 10, 64)` and validate as integer. The `uuid` tag is only applicable to non-ID fields that use UUID format (e.g., external identifiers).
-
-### 3.2 Combining Rules
-
-Multiple rules are comma-separated:
-
-```go
-Nickname string `validate:"required,min=1,max=100"`
-```
-
-`omitempty` and `required` are mutually exclusive. For optional fields, prefix with `omitempty`.
-
-## 4. Error Response Format
-
-Validation failures uniformly return:
-
-- **HTTP Status**: `400 Bad Request`
-- **Business Code**: `1001` (parameter error — see [error-codes.md](../error-codes.md) and [HTTP Constitution](../http-constitution.md) §4.3 for error code ranges)
-- **message**: Human-readable field-level error descriptions; multiple errors separated by `; `
-
-**Example:**
-
-```json
-{
-  "code": 1001,
-  "message": "email is required; password must be at least 8 characters"
-}
-```
-
-**Error Message Format Rules:**
-
-| Validation Rule | Error Message Template |
-|-----------------|----------------------|
-| `required` | `{field} is required` |
-| `min` | `{field} must be at least {param} characters` |
-| `max` | `{field} must be at most {param} characters` |
-| `email` | `{field} must be a valid email` |
-| `url` | `{field} must be a valid URL` |
-| Other | `{field} {tag} validation failed` |
-
-`{field}` uses the JSON tag name (camelCase), not the Go struct field name.
-
-## 5. Special Type Handling
-
-### 5.1 Optional / PATCH-Semantic Fields
-
-For PATCH requests, three-state fields ("omitted = no change, null = clear") such as `OptionalString` are not suited for direct `validate` tags. Handle them as follows:
-
-- Do not add `validate` tags to custom types like `OptionalString`
-- After parsing, validate internal values through hand-written logic (e.g., length, format)
-- Still call `ValidateStruct()` to process other tagged fields on the struct
-
-### 5.2 URL Params / Query Params
-
-Path parameters and query parameters are not part of the request body struct. Validate them as follows:
-
-- **Path parameters**: Parse and validate manually in the handler
-- **Query parameters**: Define a query struct with `validate` tags, manually assign values from `r.URL.Query().Get()`, then validate
-
-### 5.3 Header Validation
-
-Request header validation (e.g., `X-Client-Platform`) is handled in middleware, not via `validate` tags.
-
-## 6. Prohibited Patterns
-
-- ❌ Writing manual `if field == ""` checks in handlers instead of using `validate:"required"`
-- ❌ Using Go struct field names in error messages (use JSON tag camelCase names instead)
-- ❌ Returning a business code other than `1001` for validation errors
-- ❌ Adding `validate` tags directly to custom types like `OptionalString`
-- ❌ In gin handlers, calling `c.ShouldBindJSON()` directly instead of the shared `httpx.BindJSON` helper — the helper centralizes the generic client-facing error and server-side logging (SEC-17)
-- ❌ Leaking the raw `validator` error string in the response — gin projects return the generic `apperror.ErrValidation` and log detail server-side only
+- chi 按契约在 `message` 中给出可公开的字段消息，多条用 `; ` 连接；字段名用 JSON camelCase，禁止暴露 Go 内部名或原始 validator 错误。字符串可用 `{field} is required`、`must be at least/at most {param} characters`；数值与集合须换用对应语义和单位。email / URL 用 `must be a valid email/URL`，其他规则可用 `{field} {tag} validation failed`。Gin 对外仅返回通用文案。
+- PATCH 三态（省略=不改、null=清空、给值=更新）用 `OptionalString` 等类型保留存在性，解析后校验内部值；不要直接为该类型套普通字段规则。其他带 tag 的字段仍走框架校验。
+- 路径参数在 handler 解析和校验。查询参数从 `r.URL.Query()` 赋给 query DTO 后校验；业务区分缺省与空值时检查键是否存在。请求头（如 `X-Client-Platform`）由适用路由的中间件校验。

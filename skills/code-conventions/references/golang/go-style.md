@@ -1,344 +1,45 @@
-# Go Style and Idioms Convention v1.0
-
-> Applies to: All Go backend services | Goal: Standardize idiomatic Go code style, naming, and patterns
-
-This document distills mandatory and recommended practices from [Effective Go](https://go.dev/doc/effective_go) and aligns them with this project's business packages and in-package responsibilities. It complements [go-project.md](go-project.md) (layout), [go-tools.md](go-tools.md) (formatting/lint), [go-testing.md](go-testing.md) (tests), and [go-validation.md](go-validation.md) (request validation).
-
-**Note:** Effective Go predates generics and Go modules. Where this document or project conventions conflict with Effective Go, follow this document and the linked project conventions.
-
-## 目录
-
-- [1. Formatting and Comments](#1-formatting-and-comments)
-- [2. Naming](#2-naming)
-- [3. Control Flow](#3-control-flow)
-- [4. Functions and Methods](#4-functions-and-methods)
-- [5. Data and Types](#5-data-and-types)
-- [6. Errors](#6-errors)
-- [7. Interfaces and Composition](#7-interfaces-and-composition)
-- [8. Concurrency](#8-concurrency)
-- [9. Initialization](#9-initialization)
-- [10. Blank Identifier](#10-blank-identifier)
-- [11. Logging and Printing](#11-logging-and-printing)
-- [12. Prohibited Patterns (Summary)](#12-prohibited-patterns-summary)
-- [13. Related Conventions](#13-related-conventions)
-
-## 1. Formatting and Comments
-
-### 1.1 Formatting
-
-- All Go code MUST be formatted with `gofmt` / `goimports` before commit. See [go-tools.md](go-tools.md) §3.2 (`make fmt`).
-- Use **tabs** for indentation; do not use spaces for indentation.
-- Go has no line-length limit. Wrap long lines and indent continuation lines with an extra tab when readability suffers.
-- Control structures (`if`, `for`, `switch`, `select`) do **not** use parentheses around conditions.
-- The opening brace of a control structure MUST be on the **same line** as the keyword — never on the next line (semicolon insertion rules).
-
-```go
-// Good
-if err != nil {
-    return err
-}
-
-// Bad — semicolon insertion breaks this
-if err != nil
-{
-    return err
-}
-```
-
-### 1.2 Comments
-
-- Prefer `//` line comments. Use `/* */` block comments only for package comments or disabling large code blocks.
-- Comments immediately before top-level declarations (no blank line between) are **doc comments** and MUST document exported symbols.
-- Every exported type, function, method, and package-level variable MUST have a doc comment. Enforced by `revive` (see [go-tools.md](go-tools.md) §2.2).
-
-## 2. Naming
-
-### 2.1 General Rules
-
-- Use `MixedCaps` or `mixedCaps` for multi-word names. **Do not** use `snake_case` in Go identifiers (SQL/JSON tags are separate).
-- Visibility is determined by the first character: uppercase = exported, lowercase = unexported.
-- Prefer short, concise names. A helpful doc comment is often better than an overly long identifier.
-
-### 2.2 Packages
-
-- Package names MUST be **lowercase, single-word** — no underscores or `mixedCaps`.
-- The package name SHOULD match the base name of its directory (e.g. directory `internal/user` → `package user`). Business code is grouped by capability; `handler.go`, `service.go`, and `repository.go` in that directory share the same package.
-- Do **not** use `import .` except in tests when strictly necessary.
-
-### 2.3 Types and Functions
-
-- Exported types in a package SHOULD avoid repeating the package name in the type name (e.g. `bufio.Reader`, not `bufio.BufReader`).
-- Constructors SHOULD be named `New` or `New<Type>` when the package has multiple constructible types (e.g. `user.NewService`, `user.NewHandler`, `user.NewPostgresStore`). Do not repeat the business package name in these type names.
-- **Getters:** Do not use `Get` in getter names. For field `owner`, the getter is `Owner()`, not `GetOwner()`. Setters, when needed, use `SetOwner()`.
-
-### 2.4 Interfaces
-
-- One-method interfaces SHOULD be named with the method name plus `-er` suffix: `Reader`, `Writer`, `Handler`.
-- If a method matches a well-known interface (`Read`, `Write`, `Close`, `String`, etc.), use the **same name and signature** — do not invent `ToString` when `String` is intended.
-- Prefer **small interfaces** defined by the consumer. Accept interfaces, return structs.
-
-### 2.5 Project-Specific Naming
-
-| Kind | Convention | Example |
-|------|------------|---------|
-| Handler methods | Verb + resource | `CreateUser`, `GetUser` |
-| Service methods | Business verb | `RegisterUser`, `Authenticate` |
-| Repository methods | Data access verb | `FindByID`, `Create`, `Update` |
-| Request DTOs (handler) | `<action>Request` (unexported) | `createUserRequest` |
-| Domain types | Singular noun | `User`, `Order` |
-| Errors (sentinel) | `Err` prefix | `ErrNotFound`, `ErrDuplicateEntry` |
-
-See [go-project.md](go-project.md) for business package boundaries and placement of these roles within a package.
-
-## 3. Control Flow
-
-### 3.1 Error Handling Style
-
-- Check errors immediately after the call that produces them.
-- Prefer **early return** on error; omit unnecessary `else` when the `if` body ends in `return`, `break`, `continue`, or `goto`.
-
-```go
-f, err := os.Open(name)
-if err != nil {
-    return err
-}
-defer f.Close()
-// use f — success path continues downward
-```
-
-- Reuse `err` in the same scope with `:=` when at least one other variable is newly declared:
-
-```go
-d, err := f.Stat()
-if err != nil {
-    return err
-}
-```
-
-- **Never** discard errors with `_` unless the failure is truly irrelevant and documented. See §6.1.
-
-### 3.2 `if` Initialization
-
-Use the `if` init statement for scoped temporaries (especially error checks):
-
-```go
-if err := file.Chmod(0664); err != nil {
-    return err
-}
-```
-
-### 3.3 `for` and `range`
-
-- Use `for` for all loops; there is no `while` or `do-while`.
-- Use `range` for slices, maps, strings, and channels.
-- Use `_` to discard unused `range` values: `for _, v := range items`.
-
-### 3.4 `switch`
-
-- `switch` cases do not fall through by default.
-- Use a **tagless** `switch` to replace long `if`-`else` chains when readability improves.
-- Use comma-separated cases for multiple values: `case ' ', '?', '&':`.
-
-## 4. Functions and Methods
-
-### 4.1 Multiple Return Values
-
-- Functions that can fail MUST return `(result, error)` or `error` alone — never use sentinel values like `-1` for errors.
-- The `error` return MUST be the **last** return value.
-
-### 4.2 Named Result Parameters
-
-- Use named results sparingly — when they clarify meaning or enable a bare `return` in a short function (e.g. `ReadFull`-style loops).
-- Do not use named results solely to avoid declaring local variables.
-
-### 4.3 `defer`
-
-- Use `defer` for cleanup paired with acquisition: `Close()`, `Unlock()`, rollback, etc. Place `defer` immediately after a successful open/lock.
-- Remember: deferred calls run in **LIFO** order; arguments are evaluated when `defer` is **registered**, not when it runs.
-- Do not rely on `defer` in hot loops where allocation or defer overhead matters; prefer explicit cleanup in tight loops.
-
-### 4.4 Receivers: Pointer vs Value
-
-- Use a **pointer receiver** when the method mutates the receiver or the receiver is a large struct.
-- Use a **value receiver** when the method is read-only and the receiver is small.
-- Be consistent within a type: if any method needs a pointer receiver, prefer pointer receivers for all methods on that type.
-- A type with pointer methods implements an interface only for pointer values unless value methods also exist.
-
-## 5. Data and Types
-
-### 5.1 Zero Values
-
-- Design types so the **zero value is useful** when possible (`bytes.Buffer`, `sync.Mutex`).
-- Prefer `var buf bytes.Buffer` or composite literals over unnecessary `new()` / constructors when the zero value suffices.
-
-### 5.2 `new` vs `make` vs Composite Literals
-
-| Construct | Use for |
-|-----------|---------|
-| `make` | Slices, maps, channels (initialized, ready to use) |
-| Composite literal `T{...}` or `&T{...}` | Structs, slices, maps, arrays with known fields |
-| `new(T)` | Rare; prefer `&T{}` for pointers to structs |
-
-```go
-// Idiomatic
-v := make([]int, 0, 100)
-m := make(map[string]int)
-ch := make(chan struct{}, 10)
-
-// Not idiomatic for slices
-var p *[]int = new([]int)
-```
-
-### 5.3 Slices
-
-- Prefer slices over arrays in APIs unless a fixed size is required.
-- Always check `len` before indexing; or use `range`.
-- `append` may reallocate — always assign the result: `s = append(s, item)`.
-- Preallocate with `make([]T, 0, capacity)` when the approximate size is known.
-
-### 5.4 Maps
-
-- Use the **comma-ok** idiom to distinguish missing keys from zero values:
-
-```go
-if v, ok := m[key]; ok {
-    use(v)
-}
-```
-
-- Use `delete(m, key)` to remove entries; deleting a missing key is safe.
-- Initialize maps with `make` before writing; never assign to a `nil` map.
-
-### 5.5 Embedding
-
-- Use struct embedding to compose behavior, not for type hierarchies. Embedded fields' methods promote to the outer type.
-- Resolve name conflicts explicitly — the outer type's fields/methods dominate embedded ones.
-- Prefer embedding small, focused types (e.g. `*log.Logger` in a `Job` struct) over deep embedding chains.
-
-## 6. Errors
-
-This section covers Go-language error idioms: value semantics, wrapping, and panic discipline. The project's end-to-end error flow (the `HTTPError` interface, `AppError` carrier, layered handling, single response exit) is specified in [go-error-handling.md](go-error-handling.md).
-
-### 6.1 Error Values
-
-- Return `error` as the last value; return `nil` on success.
-- Error strings SHOULD be lowercase and without trailing punctuation (unless proper nouns); they are often wrapped: `fmt.Errorf("open config: %w", err)`.
-- Use `%w` for wrapping when callers need `errors.Is` / `errors.As`. Enforced by `errorlint` (see [go-tools.md](go-tools.md)).
-- Provide context in wrap messages: operation + cause (`"create user: %w"`, not `"error"`).
-
-### 6.2 Sentinel and Typed Errors
-
-- Package-level sentinel errors use `Err` prefix: `var ErrNotFound = errors.New("not found")`.
-- Typed errors (e.g. with extra fields) implement `Error() string` and are inspected with `errors.As`.
-- End-to-end error flow (repository → service → handler → `response.Error()`) and the `internal/apperror` `AppError` / `HTTPError` design are specified in [go-error-handling.md](go-error-handling.md). These are responsibilities within a business package. Handlers MUST NOT map errors (no `mapXxxErr()`); errors carry their own HTTP semantics.
-
-### 6.3 Prohibited Patterns
-
-- ❌ `fi, _ := os.Stat(path)` — never ignore errors
-- ❌ `panic` for normal control flow in libraries or handlers
-- ❌ String comparison on `err.Error()` for branching — use `errors.Is` / `errors.As`
-
-### 6.4 `panic` and `recover`
-
-- `panic` is for unrecoverable programmer errors or failed invariants during **initialization** only.
-- HTTP handlers MUST NOT panic into the client; use middleware recovery at the server boundary (see [go-project.md](go-project.md)).
-- `recover` is only valid inside deferred functions — typically in top-level goroutine wrappers or server middleware.
-- Do not expose `panic` across package boundaries; convert to `error` at API edges (Effective Go `Compile` pattern).
-
-## 7. Interfaces and Composition
-
-### 7.1 Interface Design
-
-- Define interfaces near their **consumer** (e.g. in `user/service.go` for storage dependencies), not in a global `interfaces` or `repository` package. In a single business package, the consumer and implementation may share the same package.
-- Keep interfaces small (1–3 methods). Large interfaces are harder to mock and violate ISP.
-- Do not create an interface for every type or layer. Use actual dependency substitution needs to decide; a handler may depend directly on `*Service`. Consumer-only interfaces can remain unexported.
-- Constructors that exist only to satisfy an interface MAY return the interface type (e.g. `func NewHasher() hash.Hash`).
-
-### 7.2 Compile-Time Interface Checks
-
-When a type must satisfy an interface and no static conversion exists elsewhere, add a compile-time assertion:
-
-```go
-var _ http.Handler = (*Handler)(nil)
-```
-
-Use sparingly — only when breakage must be caught at compile time (e.g. code generation, external interfaces).
-
-### 7.3 Type Assertions
-
-- Prefer **comma-ok** form: `v, ok := x.(Type)` — never bare `x.(Type)` on values that may fail.
-- Use type switches when handling multiple concrete types behind `interface{}` / `any`.
-
-## 8. Concurrency
-
-### 8.1 Principles
-
-- **Do not communicate by sharing memory; share memory by communicating** — prefer channels or `sync` primitives over unsynchronized shared state.
-- Every goroutine MUST have a clear exit path; avoid leaked goroutines.
-- Use `context.Context` for cancellation and deadlines in service/repository APIs.
-
-### 8.2 Goroutines
-
-- Capture loop variables correctly in goroutines — in Go 1.22+ per-iteration loop variables are defined; in older code, copy `i := i` inside the loop body.
-- Do not call `t.Fatal` / `t.Fatalf` from goroutines in tests — see [go-testing.md](go-testing.md) §12.
-
-### 8.3 Synchronization
-
-- Protect shared mutable state with `sync.Mutex` / `sync.RWMutex` or atomic types when channels are awkward (e.g. reference counts).
-- Run tests with `-race` in CI: `go test -race ./...` (see [go-testing.md](go-testing.md) §9).
-
-### 8.4 Server and Handler Concurrency
-
-- Handlers MUST be safe for concurrent invocation by `net/http`.
-- Long-running work SHOULD respect `r.Context()` cancellation.
-- Limit concurrent work with buffered channels or worker pools when handling bursty load — do not spawn unbounded goroutines per request.
-
-## 9. Initialization
-
-### 9.1 Package `init`
-
-- Avoid complex logic in `init` functions. Prefer explicit `New*` constructors called from `main`.
-- Do not depend on `init` ordering across packages except for registration patterns (e.g. `database/sql` drivers) documented in the package.
-- Side-effect imports (`import _ "package"`) MUST include a comment explaining why (e.g. driver registration).
-
-### 9.2 `main`
-
-- `cmd/server/main.go` wires dependencies only: config → database → server → signal handling. No business logic in `main`.
-
-## 10. Blank Identifier
-
-- Use `_` to discard unused `range` indices, map values when checking presence, or intentionally ignored returns when safe and documented.
-- Never use `_` to silence unused imports or variables in committed code — remove them instead.
-- Do not use blank-identifier hacks (`_ = x`) to bypass the compiler in production code.
-
-## 11. Logging and Printing
-
-- Production code uses structured logging per [observability.md](../observability.md) — not `fmt.Print*` for operational logs.
-- `fmt.Errorf` is for constructing error values, not user-facing messages.
-- Implement `String() string` (not `ToString`) for debug-friendly custom types; avoid infinite recursion in `String()` by not formatting the receiver as `%s` directly — convert to base type first.
-
-## 12. Prohibited Patterns (Summary)
-
-| Pattern | Reason |
-|---------|--------|
-| Ignored errors (`_, err` or `_, _`) | Hides failures; use explicit handling |
-| `panic` in handlers/services | Use errors; recover at server boundary |
-| `GetFoo()` getters | Non-idiomatic; use `Foo()` |
-| `snake_case` identifiers | Use MixedCaps |
-| `import .` | Pollutes namespace |
-| Mutable package-level state without sync | Data races |
-| Bare type assertion `x.(T)` | Panics on failure |
-| Business logic in `init` or `main` | Breaks testability and layering |
-
-## 13. Related Conventions
-
-| Topic | Document |
-|-------|----------|
-| Project layout and layers | [go-project.md](go-project.md) |
-| Formatting, lint, Makefile | [go-tools.md](go-tools.md) |
-| Tests and mocks | [go-testing.md](go-testing.md) |
-| Request validation | [go-validation.md](go-validation.md) |
-| HTTP errors and envelopes | [http-constitution.md](../http-constitution.md) |
-| Structured logging | [observability.md](../observability.md) |
-| Error code registry | [error-codes.md](../error-codes.md) |
-| End-to-end error flow | [go-error-handling.md](go-error-handling.md) |
+# Go 风格与惯用法
+
+按项目有效的 Go 语言版本选择语法，通常由 `go.mod` 的 `go` 指令确定。语义以[语言规范](https://go.dev/ref/spec)为准；[Effective Go](https://go.dev/doc/effective_go)供风格参考，其内容早于模块和泛型。
+
+## 格式与命名
+
+- 提交前用 gofmt / goimports 格式化。缩进用 tab，Go 无固定行宽，按可读性换行。控制结构无需条件括号，左花括号跟随条件或关键字同行，避免自动分号改变语法。[工具配置](go-tools.md)
+- 默认用 `//`，包注释或大块注释可用 `/* */`。导出类型、函数、方法和包级变量写紧邻声明的文档注释，revive 按配置检查。
+- 标识符使用 MixedCaps / mixedCaps。包级声明、字段和方法的名字以 Unicode 大写字母开头才导出；SQL/JSON 名独立于 Go 命名。用简短清晰的名和文档说明职责。
+- 包名默认小写单词、与目录名对应，同一业务能力的文件同包。禁止点导入，除非测试中确有必要。避免重复包名，如 `user.Service`；构造器用 `New` 或 `New<Type>`。属性 getter 用 `Owner()`，setter 用 `SetOwner()`。
+- Handler 用动作和资源（`GetUser`），service 用业务动词（`Authenticate`），存储用数据操作（`FindByID`），请求 DTO 用私有 `createUserRequest`，领域类型用单数名，哨兵用 `Err` 前缀。
+- 单方法接口适用时用动词加 `-er`；实现标准接口时沿用其方法名称与签名，如 `String() string`。
+
+## 控制流与函数
+
+- 调用后立即检查错误；提前返回、break 或 continue 后省掉多余 else。用 `if err := f(); err != nil` 限制作用域，同一作用域的 `:=` 至少引入一个新变量。只有失败确实无关且理由明确时才忽略错误。
+- 循环用 `for`；切片、map、字符串和通道可用 range，忽略索引用 `for _, v := range xs`。switch 默认不穿透，长条件链可用无标签 switch，一组值用逗号并列。
+- 可失败操作返回最后一项 `error`，成功返回 nil；避免以 -1 等特殊值编码错误。命名返回值仅用于说明语义或让短函数更清楚，勿仅为省去局部变量。
+- 成功取得资源后紧接 `defer` 释放（Close、Unlock、Rollback）。参数在注册时求值，调用按后进先出执行。循环会把 defer 积累到函数退出；逐次释放时缩小函数作用域或显式收尾。
+- 修改接收者、大对象和含锁等不可复制状态的类型用指针接收者。小型只读且可复制的值可用值接收者，同一类型保持一致。`T` 的方法集含值接收者方法，`*T` 还含指针接收者方法；按接口实际所需方法判断实现关系。
+- Go 1.27+ 的具体方法可声明自己的类型参数；接口方法不能声明自己的类型参数，泛型方法也不能实现接口方法。需要多版本兼容时可用 Go 1.18+ 的泛型函数。[Go 1.27](https://go.dev/doc/go1.27)
+
+## 数据与组合
+
+| 场景 | 规则 |
+|---|---|
+| 初始化 | 尽量使零值可用，如 `bytes.Buffer`、`sync.Mutex`。已知字段或元素用复合字面量，结构体指针常用 `&T{}`；`new(T)` 返回指向零值的指针。Go 1.26+ 的 `new(expr)` 还可从表达式初始化指针。初始化 slice、map、chan 用 `make`。 |
+| slice | API 优先 slice，大小为契约时用数组。索引需有边界保障或直接 range。保存 `append` 的返回值；已知容量时用 `make([]T, 0, n)`。 |
+| map | 用 `v, ok := m[k]` 区分缺键和零值；先初始化再写入。`delete` 可删除不存在的键。 |
+| 嵌入 | 用小类型组合能力，避免深层嵌入。外层直接声明的成员优先，同深度冲突显式限定路径。 |
+
+## 错误、接口与边界
+
+- 错误文本通常小写开头且无句末标点（专有名词除外）。包装时说明操作，如 `fmt.Errorf("open config: %w", err)`；仅在调用方应可检查 cause 时用 `%w`。通过 `errors.Is` 匹配哨兵、`errors.As` 提取实现 `Error() string` 的类型，禁止按错误文本分支。Go 1.26+ 可用 `errors.AsType[T](err)` 同时得到匹配的错误值和布尔结果。
+- 业务哨兵及 HTTP 出口遵循[错误处理](go-error-handling.md)。预期失败返回 error，不用 panic 控制正常流程。不可恢复的初始化不变量可 panic；服务边界用 recovery，中间件和顶层 goroutine 按需要处理。`recover` 须在同一 goroutine 中由 deferred 函数直接调用；包内用于中止操作的 panic 不越过公开 API。
+- 消费方按真实替换需求定义小接口（通常 1–3 个方法），可不导出；handler 可直接依赖具体 service。构造器通常返回具体类型，仅需公开抽象时可返回接口，如 `hash.Hash`。需显式验证且没有其他静态转换时用 `var _ http.Handler = (*Handler)(nil)`。
+- 动态值可能不匹配时用 `v, ok := x.(T)`；多个候选类型用 type switch。
+
+## 并发、初始化与日志
+
+- goroutine 需明确退出路径；服务、存储和长期请求处理透传 context，响应取消。共享可变状态用通道、Mutex/RWMutex 或原子操作同步。HTTP handler 必须可并发调用，突发负载用有界通道或 worker pool 限制并发。
+- Go 1.22+ 语言语义下，循环头用 `:=` 声明的变量逐次独立；用 `=` 赋给已有变量仍复用。旧语言版本或复用变量逃逸到闭包时，通过函数参数或循环内副本固定本次值。CI 运行 `go test -race ./...`；工作 goroutine 不调用 `t.Fatal`。[测试规范](go-testing.md)
+- 复杂初始化放显式构造器；仅为已记录的注册协议依赖包初始化副作用（如 SQL 驱动），给 `import _` 注明原因。`cmd/server/main.go` 负责配置、数据库、服务器、退出信号及装配。[包边界](go-project.md)
+- 空白标识符可忽略不需的 range / map 值或经说明可安全忽略的返回值，也可作接口断言。移除未使用的生产变量、导入，禁止用 `_ = x` 压制错误。
+- 运行日志用[结构化日志](../observability.md)。用 `fmt.Errorf` 创建错误，面向用户的消息由响应层选择。自定义调试展示实现 `String() string`；先转为基础类型或格式化字段，避免再次调用自己的 String。

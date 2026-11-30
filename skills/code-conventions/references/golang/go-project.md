@@ -1,29 +1,10 @@
-# Go Project Structure Convention v1.0
-
-> Applies to: All Go backend services | Goal: Organize code by business capability, keep package boundaries explicit, and grow the structure only when needed
+# Go 服务的包结构
 
 默认按业务能力组织：**每个业务模块一个 Go package，包内按文件区分 HTTP、业务逻辑与数据访问职责。** 本文的“模块”指业务边界，不是 Go module；一个服务通常仍只有一个 `go.mod`。
 
-## 目录
-
-- [Package Boundaries](#package-boundaries)
-- [Directory Structure](#directory-structure)
-- [Module Internals](#module-internals)
-- [Cross-Module Dependencies](#cross-module-dependencies)
-- [Transactions](#transactions)
-- [Server Lifecycle and Routing](#server-lifecycle-and-routing)
-- [When to Split a Package](#when-to-split-a-package)
-- [Migration from Layer Packages](#migration-from-layer-packages)
-- [Related Conventions](#related-conventions)
-
 ## Package Boundaries
 
-| 组织方式 | 取舍 | 本规范选择 |
-|---|---|---|
-| 全局 `handler` / `service` / `repository` 包 | 单个功能散落多个包；包边界表达技术职责，难以限制业务之间的耦合 | 不作为新代码的默认布局 |
-| `user/handler` / `user/service` / `user/repository` 子包 | 业务聚合，但每个功能仍需维护多组包接口与类型流转 | 有实际隔离需求时局部采用 |
-| `user` / `order` 业务包，包内按文件分职责 | 功能聚合、减少无意义导出；包内职责边界依靠设计、测试和评审维护 | **默认方案** |
-
+- 默认按业务包聚合文件；适配器需独立演进时才拆子包，避免全局 handler、service、repository 技术分层。
 - 按共同维护的业务规则、用例和数据所有权划分包，如 `user`、`order`、`inventory`；不按数据库表、单条接口或每个 CRUD 动作机械建包。
 - 使用简短、有意义的小写包名；默认直接放在 `internal/<业务名>/`，不额外套没有独立作用的 `modules/`、`domains/` 层。
 - 服务实现和服务内复用组件默认放在 `internal/`。`internal` 的导入范围由 Go 工具链限制在其父目录树内；根级 `internal/` 适合服务私有实现。
@@ -34,52 +15,17 @@
 
 ## Directory Structure
 
-```text
-{{PROJECT}}-server/
-├── cmd/server/main.go          # 启动入口、进程信号与资源退出
-├── internal/
-│   ├── user/                   # 同目录业务文件均为 package user
-│   │   ├── model.go            # 业务实体、值对象、用例输入/结果
-│   │   ├── handler.go          # HTTP 适配、私有请求/响应 DTO
-│   │   ├── routes.go           # 本模块的路由注册（较少时并入 handler.go）
-│   │   ├── service.go          # 用例、业务规则、消费方接口
-│   │   ├── repository.go       # Postgres/sqlc 适配及数据映射
-│   │   ├── handler_test.go
-│   │   └── service_test.go
-│   ├── order/                  # 同样按业务聚合，不再拆三层子包
-│   │   └── ...
-│   ├── config/                 # 配置读取与校验
-│   ├── db/                     # 使用 sqlc 时的生成代码；不手改
-│   ├── database/               # 数据库连接与事务基础设施
-│   ├── apperror/               # 统一错误载体与错误码
-│   ├── response/               # 统一 HTTP 响应
-│   ├── validator/              # chi 项目的结构体校验
-│   ├── httpx/                  # 确有多模块复用时的 HTTP 辅助函数
-│   ├── middleware/             # 认证、请求日志、panic recovery
-│   └── server/                 # 装配入口：构造依赖、HTTP 生命周期
-│       ├── server.go
-│       └── routes.go
-├── db/
-│   ├── migrations/             # 统一排序的 SQL migrations
-│   └── queries/                # 按业务分文件，如 users.sql、orders.sql
-├── tests/
-│   ├── integration/            # build tag: integration
-│   └── e2e/                    # build tag: e2e
-├── docs/
-│   ├── specs/
-│   └── plans/
-├── go.mod
-├── go.sum
-├── Makefile
-├── .air.toml                   # 采用 air 时配置
-├── .golangci.yml
-├── sqlc.yaml                   # 采用 sqlc 时配置
-├── .env.example
-├── .gitignore
-├── AGENTS.md
-├── CLAUDE.md
-└── README.md
-```
+| 位置 | 职责 |
+|---|---|
+| `cmd/server/main.go` | 进程入口、信号、退出。 |
+| `internal/user/`、`internal/order/` | 各自的 model、handler、routes、service、repository、同目录单测。路由较少可并入 handler。 |
+| `internal/config/`、`internal/db/`、`internal/database/` | 配置加载校验、sqlc 生成代码、连接与事务。 |
+| `internal/apperror/`、`internal/response/`、`internal/validator/`、`internal/httpx/` | 错误、响应、chi 校验、跨模块 HTTP 辅助函数。 |
+| `internal/middleware/`、`internal/server/` | 认证/日志/recovery、服务和路由装配。 |
+| `db/migrations/`、`db/queries/` | 有序迁移，按业务分文件的 SQL。 |
+| `tests/integration/`、`tests/e2e/` | 按对应 build tag 显式运行。 |
+| `docs/specs/`、`docs/plans/` | 项目规格与计划。 |
+| 服务根 | `go.mod`、`go.sum`、Makefile、README、项目指令 AGENTS.md / CLAUDE.md、.gitignore、.env.example。按所用工具配置 .air.toml、.golangci.yml、sqlc.yaml。 |
 
 公共基础设施按具体能力命名，不建全局 `model`、`types`、`interfaces`、`common` 或 `utils` 包。上面的 `db` 是生成代码边界，`database` 是连接等运行时基础设施，二者职责不同。
 
@@ -102,28 +48,7 @@
 
 ### 接口与装配
 
-接口放在消费方附近，以实际调用的方法为准（参考 [Go Code Review Comments — Interfaces](https://go.dev/wiki/CodeReviewComments#interfaces)）。例如 `user/service.go` 中：
-
-```go
-package user
-
-import "context"
-
-// User 定义在同包 model.go；此处只展示依赖边界。
-type store interface {
-	FindByID(ctx context.Context, id int64) (*User, error)
-}
-
-// Service 承载用户用例。
-type Service struct {
-	store store
-}
-
-// NewService 注入用户用例所需的存储能力。
-func NewService(store store) *Service {
-	return &Service{store: store}
-}
-```
+接口放在消费方附近，以实际调用的方法为准（参考 [Go Code Review Comments — Interfaces](https://go.dev/wiki/CodeReviewComments#interfaces)）。例如 `user/service.go` 定义私有 `store` 接口，仅要求 `FindByID(ctx context.Context, id int64) (*User, error)`，由 `NewService(store store) *Service` 注入。
 
 - `repository.go` 提供满足该接口的具体实现；不导出包含所有表操作的大接口。构造函数返回具体类型，装配方可以把它传给上述私有接口，无需命名该接口。
 - handler 可直接依赖 `*Service`；确有替换用例或独立测试 HTTP 适配的需要时，再在 `handler.go` 定义所需接口。
@@ -154,19 +79,10 @@ func NewService(store store) *Service {
 
 - `New(...)` 接收配置和已初始化的基础设施，构造各模块的存储、服务和 handler，注册路由。
 - `Start(addr)` 启动 HTTP 服务；`Shutdown(ctx)` 停止接收新请求并等待在途请求结束，调用方处理启动失败和关闭超时。
-- `server/routes.go` 管理全局中间件、`/v1` 前缀和模块挂载；模块的 `routes.go` 管理自己的具体路径。不得让业务包反向导入 `server`。
-
-装配示意（按项目路由框架调整注册签名）：
-
-```go
-store := user.NewPostgresStore(pool)
-svc := user.NewService(store)
-handler := user.NewHandler(svc)
-handler.RegisterRoutes(api) // api 已挂载 /v1 前缀
-```
+- `server/routes.go` 管理全局中间件、契约规定的版本前缀（如 `/api/v1`）和模块挂载；模块的 `routes.go` 管理自己的具体路径。不得让业务包反向导入 `server`。
 
 - 中间件顺序：全局 → 路由组 → 单路由；跨模块共享的认证、日志和 recovery 放在 `internal/middleware`，业务授权仍由用例负责。
-- `/health` 不加版本前缀；`/metrics` 的 `METRICS_PORT` 行为见 [HTTP Constitution](../http-constitution.md) §9。
+- `/health` 不加版本前缀；`/metrics` 的 `METRICS_PORT` 行为见 [HTTP Constitution](../http-constitution.md)。
 - 请求日志与 traceId 见 [Observability Convention](../observability.md)；输入校验见 [Go Validation Convention](go-validation.md)；错误响应由 `response.Error()` 统一写出，见 [Go Error Handling Convention](go-error-handling.md)。
 
 ## When to Split a Package
@@ -188,15 +104,3 @@ handler.RegisterRoutes(api) // api 已挂载 /v1 前缀
 3. 在模块消费方定义所需的小接口，更新 `server` 装配；拆除循环依赖及跨模块直接写库的路径，核对事务绑定。
 4. 将单元测试与源码一起移动，更新包路径、mock 和覆盖率命令；按 [Go Testing Convention](go-testing.md) 运行受影响测试，并验证原有 HTTP 契约和持久化行为。
 5. 全部调用方迁移后再删除对应旧声明；最后一个模块迁完才删除旧全局层包和全局 `model` 包。已有公共 `pkg/` API 的迁移单独评估兼容性，不夹带在目录搬迁中。
-
-## Related Conventions
-
-| Topic | Document |
-|---|---|
-| Go style, naming, idioms | [go-style.md](go-style.md) |
-| Dev tools, sqlc, Makefile targets | [go-tools.md](go-tools.md) |
-| Testing layout and package tests | [go-testing.md](go-testing.md) |
-| Error flow and response boundary | [go-error-handling.md](go-error-handling.md) |
-| Input validation | [go-validation.md](go-validation.md) |
-| Structured logging | [observability.md](../observability.md) |
-| HTTP API design | [http-constitution.md](../http-constitution.md) |

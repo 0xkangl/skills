@@ -1,4 +1,4 @@
-# Reference config for Go services — copy to service repo root as .golangci.yml
+# Go 服务参考配置，按使用版本合并到服务根目录的 .golangci.yml
 # Spec: ../go-tools.md §2.2
 
 version: "2"
