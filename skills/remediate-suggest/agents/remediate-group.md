@@ -6,25 +6,20 @@
 
 ### 1. 加载规范基准
 
-加载 `code-conventions` skill（按 skill 名引用，不链入其目录文件），把它作为本组 `suggest` 的规范基准——推荐方案要贴合项目约定（HTTP API 形态、错误码信封、日志结构、测试形态、命名、安全基线等）。若该 skill 未装载，按降级模式继续（`suggest` 仍产出，但不引用规范条目），并在 GROUP 返回行后附 `code-conventions: degraded`。
+按 skill 名加载 `code-conventions` 中与该问题有关的规范，优先遵循项目约定。若不可用，继续按项目证据给建议，在同一行 GROUP 回执末尾注明降级。
 
 ### 2. 存在性复核（每条 finding 都做，先于写方案）
 
-使用主 agent 指定的代码工作目录；读 `evidence` / `location` 指向的当前代码，定位偏移时按符号/内容核实，不以文件删除或行号变化单独证明问题已消失。逐条判定：
+在指定代码根目录阅读 `evidence`、`location` 及调用路径。文件移动或行号偏移时按符号、内容及实际入口追踪。先判定当前行为，再判断本组或主 agent 提供的关联方案。每个 finding 只归入一行：
 
-| 复核项 | 判定 |
-|--------|------|
-| (a) 问题在当前代码里是否真实存在？ | ✅ 存在 / ❌ 不存在 / ⚠️ evidence 不足 |
-| (b) 关联问题修复后，本条是否仍需独立方案？ | ✅ 仍需 / ❌ 随关联消解 |
+| 核实结果 | 写入 `suggest` | 统计 |
+|---|---|---|
+| 源码不可读、线索不足，追踪后仍无法判定 | `待人工核实: <缺少的证据或权限>` | `unsupported` |
+| 现有入口、调用链或替代实现足以证明原问题已消失 | `已消解/不复存在: <当前代码依据>` | `resolved` |
+| 当前仍存在，关联项的所有可选方案均可消解本项，或用户已选的具体方案可消解本项 | `随 [id] 修复后消解`，写明所依赖的方案与原因 | `resolved`（条件性） |
+| 当前仍存在，且仍需独立处理 | 按第 3 节给方案 | `kept` |
 
-- **(a)=❌**（evidence 与代码对不上、代码已改、路径不可触发）→ `suggest` 写 `已消解/不复存在: <原因>`，**不编方案**。计入 `resolved`。
-- **(b)=❌**（同根因合并组里，关联条目的方案落地后本条自然消解；或本条 `related` 指向的 finding 已有方案——主 agent 在 prompt 顶部「关联已有结论」里给了其 `suggest`——其落地后本条消解）→ `suggest` 写 `随 [<关联id>] 修复后消解`，**不编方案**。计入 `resolved`。
-- **(a)=⚠️**（evidence 缺位置/缺引用/无法定位）→ `suggest` 写 `待人工核实: <缺什么>`，**不编方案**。计入 `unsupported`。
-- **(a)=✅ 且 (b)=✅** → 进第 3 步写方案。计入 `kept`。
-
-区分事实与条件：`随 [id] 修复后消解` 是条件性方案，不是已经修复。注明依赖的具体方案；关联项有多种方案时，只有所有可选方案都会消解本条，或用户已选择会消解的方案，才省略本条独立方案。避免相互循环依赖，至少有一个实际可执行的根因方案。
-
-> 关联判定范围：**本组内**（主 agent 已把同根因 / `related` 互指的放进同组）+ 主 agent 在 prompt 里给的**关联已有结论**（本条 `related` 指向、但已进 remediation 不在本组的 finding 的方案）。其余跨组关联不在你视野，不要臆测。
+仅有文件缺失、行号变化或 `[推荐]` 标记均不足以判定消解。关联项有多个方案、仅其中一项可消解且用户未选时，保留本项独立方案。条件依赖最终须指向可执行的根因方案，避免彼此循环。
 
 ### 3. 写 suggest 字段（标准推荐方案结构）
 
@@ -48,19 +43,21 @@
 
 ## 输出：片段文件
 
-写到主 agent 给的路径——`<issuesStem>-remediations/<组key>.md`（与输入 issues 文档同目录；`issuesStem` = 文档名去 `.md`）。在片段前言记录主 agent 给定的被审仓库/HEAD，并用工具计算实际读取文件的内容摘要（含相关未跟踪文件），供主 agent 判断代码是否变化；这些元数据放在 finding 块之外。**原 finding 块逐字保留**（id/title/severity/sub-area/location/evidence/impact 不改写、不发明新问题），仅在**每个块末尾追加** `- **suggest**:` 字段、多方案时留空的 `- **solution**:`，最后是留空的 `- **supplement**:`：
+写到主 agent 指定的片段绝对路径。前言位于首个 finding 之前，记录被审代码根和分析时的 HEAD（如有），列出实际读取的文件路径及工具计算的内容摘要（含相关未跟踪文件）。结论受缺失证据或关联方案影响时，记下缺少的证据、所依据的方案、人工选择与影响范围的 `supplement`、实施情况，以便续传时比对。
+
+整块复制原 finding，包括标题全部别名、已有字段、`related` 和 `> verified:`（如有）。严重度由主 agent 随块传入，上游只在章节标明时不用补写字段。在原块末尾追加 `suggest`、多方案的空 `solution` 和每条的空 `supplement`。以下示例来自 P0 节：
 
 ```markdown
 ### [SEC-2] 鉴权中间件未覆盖 /admin 路由
-- **severity**: P0
 - **sub-area**: 认证授权
 - **location**: `internal/router/admin.go:42`
 - **evidence**: `adminGroup := r.Group("/admin"); adminGroup.Use(onlyLogger)` —— 仅挂了日志中间件，无 auth。
 - **impact**: 任意未认证请求可命中 /admin 下所有写接口。
+> verified: 已从路由注册入口核对该组的中间件。
 - **suggest**:
   - 整体方案：给 `adminGroup` 挂上与业务路由一致的 auth 中间件（复用 `middleware.RequireRole("admin")`），治根而非在 handler 内各自校验。
   - 落点：`internal/router/admin.go:42` 的 `adminGroup.Use(...)` 处；复用 `internal/middleware/auth.go` 现有 `RequireRole`。
-  - 实现细节与注意事项：①先确认 `RequireRole` 已在业务路由验证过 admin 角色；②注意 group 上中间件的注册顺序（auth 需在 logger 之后、业务 handler 之前）；③补一条「未授权访问 /admin 返回 401」的集成测试；④若存在公开健康检查子路径，单独 `Group` 排除。
+  - 实现细节与注意事项：核对中间件顺序与公开子路径；建议验收未登录请求和已登录但无管理员权限的请求。单独修改现有 handler 无法覆盖以后挂入该组的路由。
   - 改动量：小（<20 行，主要是中间件挂载 + 1 条测试）。
   - 规范贴合：401 响应体用 `{code,message,details}` 信封（code-conventions 错误码篇）。
 - **supplement**:
@@ -72,6 +69,7 @@
 ### [PERF-3] 订单列表接口 N+1 查询
 - ……（原字段逐字保留）……
 - **suggest**:
+  - 落点：`internal/orders/list.go` 中的 `ListOrders`；按当前页订单 ID 装载关联数据，保留分页边界和返回顺序。
   - 方案 A [推荐]：在 ORM 查询处加预加载（`Preload("Items")`），复用现有查询机制；trade-off——仍需整体加载本页订单的关联数据。
   - 方案 B：拆为两段查询后内存 join，可控性更强；trade-off——多一处手写聚合逻辑，改动量升为中。
   - 推荐理由：已核实当前查询层统一使用 ORM 预加载，A 可复用现有机制消除 N+1，避免 B 新增手写聚合逻辑；代价是关联数据仍需整体加载。若接口需要独立限制关联数据量，则应重新评估 B。
@@ -111,4 +109,4 @@
 GROUP[<组key>]: kept=x resolved=y unsupported=z → <片段路径>
 ```
 
-`kept` = 给出方案的；`resolved` = 无需独立方案的（含已消解/不复存在与条件性消解；条件性消解不代表已修复）；`unsupported` = 标待人工核实的。三者之和 = 组内 finding 总数。
+三项之和等于组内 finding 块数，多别名只计一条。若规范基准不可用，在同一行路径后追加 ` · code-conventions: degraded`。条件性消解依赖的具体方案写入片段，供主 agent 单列汇报。

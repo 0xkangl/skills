@@ -278,18 +278,104 @@ test('--check validates without creating or updating output', (t) => {
   assert.deepEqual(readFileSync(f.output), before);
 });
 
-test('first merge with zero findings gives a normal explanation', (t) => {
-  const text = '# 空报告\n\n> scope: demo · P0×0 P1×0 P2×0 P3×0\n';
-  const f = fixture(t, text);
+for (const mode of ['check', 'merge', 'stamp']) {
+  test(`a renamed remediation cannot be the report for ${mode}`, (t) => {
+    const f = fixture(t);
+    ok(f.merge(stamped(f, 'original fragment', suggested(security))));
+    const original = readFileSync(f.output);
+    const renamed = f.fragment('renamed audit', original);
+    const destination = join(f.dir, 'new output.md');
+    const nested = f.fragment('nested fragment', suggested(`${security}${suggestion}`, '\n- **suggest**: 再次分析'));
+    const before = readFileSync(nested);
+    const args = mode === 'stamp' ? ['--stamp', nested] : ['--output', destination];
+    if (mode === 'check') args.push('--check');
+
+    const result = f.run('--report', renamed, ...args);
+
+    rejected(result, 'renamed audit', /issues-report|原报告|原始|remediation|产物/i);
+    assert.deepEqual(readFileSync(renamed), original);
+    assert.deepEqual(readFileSync(nested), before);
+    assert.ok(!existsSync(destination));
+  });
+}
+
+for (const mode of ['check', 'merge']) {
+  test(`an unrelated existing Markdown file blocks ${mode} without losing its contents`, (t) => {
+    const f = fixture(t);
+    const part = stamped(f, 'ready', suggested(security));
+    const notes = '# 人工记录\n\n示例\n~~~markdown\n> remediate-suggest 产物 · 只分析不修复\n~~~\n';
+    writeFileSync(f.output, notes);
+    const args = ['--report', f.report, '--output', f.output, '--fragment', part];
+    if (mode === 'check') args.push('--check');
+
+    const result = f.run(...args);
+
+    rejected(result, 'issues remediation', /现有|已有|产物|输出|冲突|output|conflict|remediation/i);
+    assert.equal(readFileSync(f.output, 'utf8'), notes);
+  });
+}
+
+test('a fenced report example permits creating an empty subset and appending a finding', (t) => {
+  const example = '\n~~~markdown\n> remediate-suggest 产物 · 只分析不修复\n~~~\n';
+  const f = fixture(t, reportText.replace(header, header + example));
   ok(f.merge());
-  const output = readFileSync(f.output, 'utf8');
-  assert.ok(output.startsWith(text));
-  assert.match(output, /0|暂无|没有/);
-  assert.match(output, /finding/i);
-  const before = readFileSync(f.output);
-  ok(f.merge());
-  assert.deepEqual(readFileSync(f.output), before);
+  assert.match(readFileSync(f.output, 'utf8'), /暂无已分析 finding（0 条）/);
+
+  ok(f.merge(stamped(f, 'first', suggested(security))));
+
+  const merged = readFileSync(f.output, 'utf8');
+  assert.ok(merged.includes(example));
+  assert.ok(merged.includes(`${security}${suggestion}`));
+  assert.ok(!merged.includes('暂无已分析 finding（0 条）'));
 });
+
+test('a legacy empty remediation accepts an append and is rejected as the source report', (t) => {
+  const f = fixture(t);
+  const legacy = `${header}\n> remediate-suggest 产物 · 只分析不修复 · code-conventions: 已装载\n\n未发现可补 suggest 的 finding\n`;
+  writeFileSync(f.output, legacy);
+  const renamed = f.fragment('legacy analysis', legacy);
+  const destination = join(f.dir, 'new output.md');
+  ok(f.merge(stamped(f, 'first', suggested(security))));
+  assert.ok(readFileSync(f.output, 'utf8').includes(`${security}${suggestion}`));
+
+  const result = f.run('--report', renamed, '--output', destination);
+
+  rejected(result, 'legacy analysis', /issues-report|原报告|原始|remediation|产物/i);
+  assert.equal(readFileSync(renamed, 'utf8'), legacy);
+  assert.ok(!existsSync(destination));
+});
+
+test('a zero-byte reserved output accepts the first stamped fragment', (t) => {
+  const f = fixture(t);
+  const part = stamped(f, 'first', suggested(security));
+  writeFileSync(f.output, '');
+
+  ok(f.run('--report', f.report, '--output', f.output, '--fragment', part, '--check'));
+  assert.equal(statSync(f.output).size, 0);
+  ok(f.merge(part));
+
+  const output = readFileSync(f.output, 'utf8');
+  assert.ok(output.includes(`${security}${suggestion}`));
+  assert.match(output, /> remediate-suggest 产物 · 只分析不修复/);
+});
+
+for (const destination of ['missing', 'zero-byte reserved']) {
+  test(`first merge with zero findings initializes a ${destination} output`, (t) => {
+    const text = '# 空报告\n\n> scope: demo · P0×0 P1×0 P2×0 P3×0\n';
+    const f = fixture(t, text);
+    if (destination === 'zero-byte reserved') writeFileSync(f.output, '');
+
+    ok(f.merge());
+
+    const output = readFileSync(f.output, 'utf8');
+    assert.ok(output.startsWith(text));
+    assert.match(output, /> remediate-suggest 产物 · 只分析不修复/);
+    assert.match(output, /暂无已分析 finding（0 条）/);
+    const before = readFileSync(f.output);
+    ok(f.merge());
+    assert.deepEqual(readFileSync(f.output), before);
+  });
+}
 
 test('zero fragments creates an empty subset and never consumes unlisted fragments', (t) => {
   const f = fixture(t);

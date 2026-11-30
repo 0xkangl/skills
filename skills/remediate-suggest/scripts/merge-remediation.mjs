@@ -7,6 +7,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const remediationMarker = '> remediate-suggest 产物 · 只分析不修复';
 const usage = `用法:
   node merge-remediation.mjs --report <path> --output <path> [--fragment <path> ...] [--check]
   node merge-remediation.mjs --report <path> --stamp <fragment>
@@ -39,6 +40,16 @@ function* lines(text) {
     }
     yield { value, outside, start: match.index, end: match.index + match[0].length };
   }
+}
+
+function hasRemediationMarker(header) {
+  for (const line of lines(header)) {
+    if (!line.outside) continue;
+    const value = line.value.trimEnd();
+    // 旧版产物在同一行附加规范基准的装载状态。
+    if (value === remediationMarker || value.startsWith(`${remediationMarker} · code-conventions:`)) return true;
+  }
+  return false;
 }
 
 function parseDocument(text, label) {
@@ -202,7 +213,7 @@ function parseArgs(argv) {
 }
 
 function render(report, blocks) {
-  const parts = [trimSeparator(report.header), '> remediate-suggest 产物 · 只分析不修复'];
+  const parts = [trimSeparator(report.header), remediationMarker];
   let previousSection;
   for (const source of report.findings) {
     const block = blocks.get(source.ids[0]);
@@ -227,6 +238,9 @@ export function main(argv = process.argv.slice(2)) {
   if (options.help) return usage;
   const reportFile = fileIdentity(options.report);
   const report = parseDocument(readFileSync(reportFile.path, 'utf8'), options.report);
+  if (hasRemediationMarker(report.header)) {
+    throw new Error(`${options.report}: 这是 remediation 产物，请将原始 issues-report 传给 --report`);
+  }
   for (const block of report.findings) {
     if (!block.section) throw new Error(`${options.report}: [${block.ids[0]}] 缺少 ## P0..P3 严重度节`);
   }
@@ -248,8 +262,11 @@ export function main(argv = process.argv.slice(2)) {
   const outputFile = fileIdentity(options.output, true);
   const fragmentFiles = options.fragments.map((path) => fileIdentity(path));
   protectInputs(outputFile, [reportFile, ...fragmentFiles]);
-  const existingText = outputFile.stat ? readFileSync(outputFile.path, 'utf8') : undefined;
-  const existing = parseDocument(existingText ?? '', options.output);
+  const existingText = outputFile.stat ? readFileSync(outputFile.path, 'utf8') : '';
+  const existing = parseDocument(existingText, options.output);
+  if (existingText.length > 0 && !existing.findings.length && !hasRemediationMarker(existing.header)) {
+    throw new Error(`${options.output}: 已有文件没有可核对的 finding 或 remediation 产物标记，保留原文件`);
+  }
   validateBlocks(existing, report, options.output, true);
   const blocks = new Map(existing.findings.map((block) => [block.ids[0], block]));
   const seen = new Set();
@@ -281,8 +298,9 @@ export function main(argv = process.argv.slice(2)) {
       }
     }
   }
-  if (!options.check && (existingText === undefined || added > 0)) atomicWrite(outputFile, render(report, blocks));
-  return `${options.check ? 'check 通过' : '合并完成'}: 新增 ${added}，累计 ${blocks.size} / ${report.findings.length} finding${existingText !== undefined && !added ? '（原文件未变）' : ''}`;
+  const unchanged = existingText.length > 0 && added === 0;
+  if (!options.check && !unchanged) atomicWrite(outputFile, render(report, blocks));
+  return `${options.check ? 'check 通过' : '合并完成'}: 新增 ${added}，累计 ${blocks.size} / ${report.findings.length} finding${unchanged ? '（原文件未变）' : ''}`;
 }
 
 // Node 会将 import.meta.url 解析为真实路径；argv[1] 仍可能是插件的符号链接别名。
