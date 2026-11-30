@@ -8,7 +8,7 @@
 
 ### 1. 复核「是否已被修复」（先于动手）
 
-先核对主 agent 指定的工作目录、HEAD 和改动基线，再读 `location` / `evidence` 指向的代码，判定 finding 描述的问题征兆是否仍存在于当前代码：
+先核对主 agent 指定的工作目录、HEAD 和改动基线。中断续跑且有上次尝试的线索时，核对其提交、当前选定方案、补充要求和验证结果。确认上次已提交且验收达标，返回 `fixed` 和原提交供主 agent 核实集成。已知是本项未提交的改动，按当前方案从已核实的进度继续验证和提交；Git 未初始化时按第 5 步跳过提交。归属不清、残留无法安全分离或既有提交无法证实达标，返回 `blocked`，列出实际工作树、提交、残留和缺证。正常复核时读 `location` / `evidence` 指向的代码，判定 finding 描述的问题征兆是否仍存在于当前代码：
 
 - **已消除**（evidence 描述的缺陷代码已改、路径已不可触发等；或本条 `related` 指向的关联 finding 已修复、连带消解——主 agent 在 prompt 里给了其结论）→ RESULT `status: already-solved`，**不改码、不提交**，note 写一句「为何判定已修复」。
 - **无法判定**（evidence 位置 / 引用缺失，定位不到）→ RESULT `status: unsupported`，note 写缺什么，**不改码**。
@@ -32,6 +32,7 @@
 ### 3. 改代码（按选定方案最小范围）
 
 - 若主 agent 告知 `code-conventions` skill 已装载，按 skill 名引用加载作规范基准（错误码信封、日志结构、命名、测试形态等）；未装载按降级模式（仍改、不引用规范条目）。
+- 项目要求独立编写测试且本项需增改测试时，在改码前由主 agent 安排独立测试作者，实施者提供已选方案与验收场景。项目要求 TDD 时，先运行对应测试并核对失败是否暴露本项缺陷，再改实现；若测试已绿，先复核是否已经满足要求。
 - 只改选定方案及本条补充要求落点涉及的文件 / 函数；保持原代码风格；不引入超出本条修复所需的抽象 / 配置。
 - 发现 finding 之外的额外问题：写进 RESULT `note` 提示，**不顺手修**。
 - 同文件含用户改动且不能可靠分离时，返回 `blocked` 与重叠范围，不覆盖原改动。
@@ -49,30 +50,32 @@
 
 ### 5. 提交（一问题一 commit）
 
+主 agent 已核实 Git 未初始化时，直接返回 RESULT（`code_commit: none`），列出本项已验证且未提交的文件。以下步骤仅适用于 Git 仓库。
+
 - 按**主 agent 注入的 commit 风格**写 message。
 - 对比本项起始基线检查 staged/unstaged/untracked；用户独立改动与此前文档标签不阻塞本项，也不纳入提交。只暂存本项代码、测试和必要文档，**排除主 agent 指定的 remediation 文档**。
 - 提交前检查实际 staged diff；已有无关 staged 内容时用隔离 index / worktree 保留它们，不能普通 commit 顺带提交。同一文件中不可可靠分离的原有改动返回 `blocked`，不擅自 stash/reset。
-- 以下示例以暂存区仅含本项内容为前提：
+- 以下为命令结构示意。执行时用本项经核验的实际路径和提交说明替换占位符，暂存后再次检查本项 diff。
 
-```bash
+```text
 git add -- <仅本项代码、测试与必要文档>
-git commit -m "<subject>" -m "<body: 为何，引用 finding 根因>" -m "Fixes: <finding 一句话>"
+git commit -m "<subject>" -m "<body: 为何，引用 finding 根因>" -m "Fixes: <标题中的全部 [ID]> <finding 一句话>"
 ```
 
 - 提交后核验实际 commit 文件/内容与本项一致、文档未纳入；提交失败或意外混入其它改动返回 `blocked`，不能声称 `fixed`，不擅自改写历史。
-- 主 agent 告知 git 未初始化 → 跳过提交（`code_commit: none`）。
 
 ## 返回 RESULT
 
-只回以下结构（主 agent 解析）：
+按以下结构回报，使用标题中的完整编号；多编号保留为 `RESULT [ID1] / [ID2]`：
 
 ```
 RESULT [<id>]
 status: fixed | already-solved | pending-decision | unsupported | test-failed | blocked
 solution: <采用的方案名 / 一句话> | —
-code_commit: <hash7> | none
+worktree: <实际执行的绝对工作目录>
+code_commit: <实际提交哈希，含受阻前已产生的提交> | none
 verification: <测试/复现命令与结果、自验证据、非空补充要求逐项落实证据及验证限制>
-dirty_files: <本项未提交代码路径或 none；不含原有改动和状态文档>
+dirty_files: <本项未提交路径或 none；有 Git 时注明 staged/unstaged/untracked，排除原有改动和状态文档>
 note: <一句说明；非 fixed 时必写原因>
 ```
 
