@@ -15,8 +15,10 @@ Thumbs.db
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+.claude/settings.local.json
 .dev.vars
 .dev.vars.*
 

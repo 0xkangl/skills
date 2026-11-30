@@ -62,7 +62,7 @@ install: ## Install dependencies
 
 .PHONY: test
 test: ## Run tests
-	@echo "TODO: define test command"
+	$(error $@ is not configured; replace this recipe with the project test command)
 
 # ==============================================================================
 # CODE QUALITY
@@ -70,11 +70,11 @@ test: ## Run tests
 
 .PHONY: lint
 lint: ## Run linter
-	@echo "TODO: define lint command"
+	$(error $@ is not configured; replace this recipe with the project lint command)
 
 .PHONY: fmt
 fmt: ## Format code
-	@echo "TODO: define fmt command"
+	$(error $@ is not configured; replace this recipe with the project formatting command)
 
 .PHONY: check
 check: fmt lint test ## Run all quality checks (fmt + lint + test)

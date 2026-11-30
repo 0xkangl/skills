@@ -2,6 +2,8 @@
 
 The **live status** of this project: current phase, what is moving, what is stuck, what is done. Maintenance rules live in [AGENTS.md](./AGENTS.md#progress-tracking).
 
+A recorded next step is context, not permission to act. Before continuing, verify that the current request or prior consent covers both the action and its target.
+
 **Current phase**: <!-- e.g. MVP — core API -->
 
 ## In Progress

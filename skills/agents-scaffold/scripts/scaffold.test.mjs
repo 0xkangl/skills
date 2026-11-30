@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./scaffold.mjs', import.meta.url));
@@ -30,6 +30,49 @@ function read(dir, file) {
   return readFileSync(join(dir, file), 'utf8');
 }
 
+function checkDocumentLinks(dir, doc) {
+  const markdown = read(dir, doc).replace(/<!--[\s\S]*?-->|^```[^\n]*\n[\s\S]*?^```\s*$|`[^`\n]+`/gm, '');
+  const linkedFiles = new Set();
+  for (const [, href] of markdown.matchAll(/\[[^\]\n]*\]\(([^\s)]+)\)/g)) {
+    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(href)) continue;
+    const [path, fragment] = href.split('#');
+    assert.ok(!path.startsWith('/'), `${doc}: ${href} must be relative`);
+    const target = path ? resolve(dir, dirname(doc), decodeURIComponent(path)) : join(dir, doc);
+    const targetFile = relative(dir, target);
+    assert.ok(!targetFile.startsWith('../') && existsSync(target), `${doc}: ${href}`);
+    if (path && targetFile !== doc) linkedFiles.add(targetFile);
+    if (fragment && targetFile.endsWith('.md')) {
+      const headings = [...read(dir, targetFile).matchAll(/^#{1,6}\s+(.+)$/gm)];
+      const anchors = headings.map(([, title]) => title.trim().toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/ /g, '-'));
+      assert.ok(anchors.includes(decodeURIComponent(fragment)), `${doc}: ${href}`);
+    }
+  }
+  return linkedFiles;
+}
+
+function make(dir, target) {
+  const result = spawnSync('make', [target], { cwd: dir, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+function configureChecks(dir, checks) {
+  // 在生成的项目中接入实际 recipe，每个检查独立验证一个非空文件。
+  const recipes = [];
+  for (const check of checks) {
+    writeFileSync(join(dir, `${check}.input`), 'project data');
+    recipes.push(`${check}:\n\t@test -s ${check}.input`);
+  }
+  appendFileSync(join(dir, 'Makefile'), `\n${recipes.join('\n')}\n`);
+}
+
+function assertUnconfigured({ status, output }) {
+  assert.notEqual(status, 0, output);
+  assert.match(output, /configur|(?:set|define)\b|not (?:set|defined|implemented)|未(?:配置|设置|接入|定义)/i);
+}
+
+const renderMarkers = /\{\{(?:PROJECT|DESCRIPTION)\}\}|<!--\s*STACK_GUIDE\s*-->/;
 const stacks = [
   { template: 'server', role: 'Server application' },
   { template: 'web', role: 'Web application' },
@@ -57,9 +100,11 @@ for (const { template, role } of stacks) {
     assert.doesNotMatch(agents, /<!-- STACK_GUIDE -->|\{\{PROJECT\}\}/);
     assert.equal(read(dir, 'CLAUDE.md').trim(), '@AGENTS.md');
     assert.match(read(dir, 'Makefile'), /^APP_NAME\s+:= my-app$/m);
+    const agentLinks = checkDocumentLinks(dir, 'AGENTS.md');
     for (const [doc, title] of [['CONTEXT.md', 'Context'], ['ROADMAP.md', 'Roadmap'], ['WORKFLOW.md', 'Development Workflow']]) {
       assert.equal(read(dir, doc).split('\n')[0], `# ${title} — my-app`);
-      assert.ok(agents.includes(`[${doc}](./${doc})`));
+      assert.ok(agentLinks.has(doc), `AGENTS.md → ${doc}`);
+      checkDocumentLinks(dir, doc);
     }
     assert.equal(existsSync(join(dir, 'docs')), false);
     assert.equal(existsSync(join(dir, '.git')), false);
@@ -70,7 +115,105 @@ for (const { template, role } of stacks) {
     assert.equal(existsSync(join(dir, '.env.example')), template !== 'client');
     if (template === 'server') assert.match(read(dir, 'fly.toml.example'), /^app\s+= "my-app"$/m);
     if (template === 'web') assert.match(read(dir, 'wrangler.jsonc.example'), /"name": "my-app-staging"/);
+
+    const files = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md',
+      '.gitignore', '.claude/settings.json', 'Makefile'];
+    if (template === 'server') files.push('.env.example', 'fly.toml.example');
+    if (template === 'web') files.push('.env.example', 'wrangler.jsonc.example');
+    for (const file of files) assert.doesNotMatch(read(dir, file), renderMarkers, file);
   });
+
+  test(`${template} README names the project and links to generated documentation`, (t) => {
+    const dir = join(sandbox(t), 'checkout');
+    success(['--template', template, '--dir', dir, '--name', 'readme-demo', '--no-git']);
+
+    const readme = read(dir, 'README.md');
+    assert.match(readme, /^#\s+.*\breadme-demo\b/m);
+    assert.doesNotMatch(readme, renderMarkers);
+    const links = checkDocumentLinks(dir, 'README.md');
+    assert.ok([...links].some((path) => path.endsWith('.md')), 'README.md needs a relative document link');
+  });
+
+  test(`${template} README preserves the supplied description literally`, (t) => {
+    const dir = join(sandbox(t), 'readme-demo');
+    const description = '汇总账单并保留 $& 原始备注。';
+    success(['--template', template, '--dir', dir, '--description', description, '--no-git']);
+
+    const readme = read(dir, 'README.md');
+    assert.match(readme, /^#\s+.*\breadme-demo\b/m);
+    assert.ok(readme.includes(description), readme);
+    assert.doesNotMatch(readme, renderMarkers);
+  });
+
+  test(`${template} git ignores local secrets and keeps shareable examples visible`, (t) => {
+    const dir = join(sandbox(t), 'ignore-demo');
+    success(['--template', template, '--dir', dir]);
+    const ignored = ['.env', '.env.production', '.claude/settings.local.json', 'tmp/work.txt'];
+    if (template === 'web') ignored.push('.dev.vars', '.dev.vars.production', '.wrangler/state/db');
+    const allowed = ['.env.example', '.env.production.example', '.claude/settings.json'];
+    const output = execFileSync('git', ['-c', 'core.excludesFile=/dev/null', 'check-ignore', '--no-index', '--stdin'], {
+      cwd: dir, encoding: 'utf8', input: [...ignored, ...allowed].join('\n') + '\n',
+    });
+
+    assert.deepEqual(output.trimEnd().split('\n').sort(), ignored.sort());
+  });
+
+  test(`${template} make test reports an unconfigured test suite and fails`, (t) => {
+    const dir = join(sandbox(t), 'test-demo');
+    success(['--template', template, '--dir', dir, '--no-git']);
+
+    const result = make(dir, 'test');
+    assertUnconfigured(result);
+    assert.match(result.output, /test|测试/i);
+    assert.doesNotMatch(result.output, /\btests? passed\b|应用测试(?:已|全部)?通过/i);
+  });
+
+  const releaseChecks = template === 'server' ? ['lint', 'govulncheck', 'test'] : ['lint', 'test'];
+  const suites = [{ target: 'check', checks: ['fmt', ...releaseChecks] }];
+  if (template !== 'client') suites.push({ target: 'release-check', checks: releaseChecks });
+  for (const { target, checks } of suites) {
+    for (const testConfigured of [false, true]) {
+      const setup = testConfigured ? 'only the project test configured' : 'no checks configured';
+      test(`${template} make ${target} fails with ${setup}`, (t) => {
+        const dir = join(sandbox(t), 'check-demo');
+        success(['--template', template, '--dir', dir, '--no-git']);
+        if (testConfigured) {
+          configureChecks(dir, ['test']);
+          const projectTest = make(dir, 'test');
+          assert.equal(projectTest.status, 0, projectTest.output);
+        }
+
+        assertUnconfigured(make(dir, target));
+      });
+    }
+
+    test(`${template} make ${target} reports the last unconfigured check`, (t) => {
+      const root = sandbox(t);
+      for (const missing of checks) {
+        const dir = join(root, `without-${missing}`);
+        success(['--template', template, '--dir', dir, '--no-git']);
+        configureChecks(dir, checks.filter((check) => check !== missing));
+
+        assertUnconfigured(make(dir, target));
+      }
+    });
+
+    test(`${template} make ${target} propagates every configured check result`, (t) => {
+      const dir = join(sandbox(t), 'check-demo');
+      success(['--template', template, '--dir', dir, '--no-git']);
+      configureChecks(dir, checks);
+
+      const passed = make(dir, target);
+      assert.equal(passed.status, 0, passed.output);
+      for (const check of checks) {
+        const input = join(dir, `${check}.input`);
+        writeFileSync(input, '');
+        const failed = make(dir, target);
+        assert.notEqual(failed.status, 0, `make ${target} ignored failing ${check}`);
+        writeFileSync(input, 'project data');
+      }
+    });
+  }
 }
 
 test('keeps a project name ending in the stack name', (t) => {
@@ -106,6 +249,8 @@ for (const policy of ['backup', 'overwrite']) {
     for (const name of names) writeFileSync(join(dir, name), `original ${name}`);
     writeFileSync(join(dir, 'AGENTS.md.bak'), 'older backup');
     writeFileSync(join(dir, '.claude/local.txt'), 'unrelated');
+    const preserved = { 'README.md': '# Existing project\r\n', '.gitignore': '/my-private-dir/\r\n' };
+    for (const [file, original] of Object.entries(preserved)) writeFileSync(join(dir, file), original);
     const args = ['--template', 'client', '--dir', dir, '--no-git'];
     if (policy === 'overwrite') args.push('--on-conflict', policy);
     const preview = success([...args, '--dry-run']);
@@ -119,6 +264,13 @@ for (const policy of ['backup', 'overwrite']) {
     assert.equal(existsSync(join(dir, 'Makefile')), false);
     const summary = success(args);
     const backupPaths = summary.split('\n').filter((line) => line.startsWith('backed up: '));
+    for (const [file, original] of Object.entries(preserved)) {
+      assert.deepEqual({
+        listedAsConflict: conflicts.includes(join(dir, file)),
+        content: read(dir, file),
+        backedUp: existsSync(join(dir, `${file}.bak`)),
+      }, { listedAsConflict: false, content: original, backedUp: false }, file);
+    }
     assert.equal(backupPaths.length, policy === 'backup' ? names.length : 0);
     for (const name of names) {
       assert.notEqual(read(dir, name), `original ${name}`);
@@ -182,13 +334,24 @@ test('rejects invalid inputs before creating a repository', (t) => {
     assert.match(result.stderr, error);
     assert.equal(existsSync(dir), false);
   }
-  for (const flag of ['--name', '--dir', '--on-conflict', '--template']) {
+  for (const flag of ['--name', '--dir', '--on-conflict', '--template', '--description']) {
     for (const tail of [[], ['--dry-run']]) {
       const result = cli(['--dir', dir, '--template', 'server', flag, ...tail]);
       assert.notEqual(result.status, 0);
       assert.ok(result.stderr.includes(flag), result.stderr);
       assert.equal(existsSync(dir), false);
     }
+  }
+});
+
+test('rejects empty and multiline descriptions before writing files', (t) => {
+  const dir = join(sandbox(t), 'readme-demo');
+  for (const description of ['', ' \t ', '第一行\n第二行', '第一行\r第二行', '末尾换行\r\n']) {
+    const result = cli(['--dir', dir, '--template', 'server', '--description', description, '--no-git']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /description|定位|描述/i);
+    assert.doesNotMatch(result.stderr, /unknown option/i);
+    assert.equal(existsSync(dir), false);
   }
 });
 

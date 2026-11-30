@@ -6,6 +6,12 @@ This is a **single-repository** project. All code, specifications, contracts, an
 
 <!-- STACK_GUIDE -->
 
+## Build & Verification
+
+Record the project's stack and verification commands here **after running them**: a focused check for local edits, and the full check for cross-module changes or releases. State what each covers. `make help` lists scaffold targets; it does not verify the application. Wire the applicable checks to real commands and remove inapplicable prerequisites before using an aggregate check as evidence.
+
+If the project uses GitHub, maintain CI in `.github/workflows/` once the checks work locally. Add deployment or release workflows only after the project selects that process. Follow the `code-conventions` skill for CI and release practices.
+
 ## Specifications & Contracts
 
 This repo documents its own **contracts** and **specs** under `docs/` (contract documents live directly under `docs/`, not in sub-directories):
@@ -51,23 +57,17 @@ Not every document carries the same authority — distinguish two kinds:
 - **Update it when tracked project state changes**: a tracked feature shipped, a blocker changed, a spec or contract landed, or a significant investigation produced a decision. Do not add entries for routine untracked edits or read-only work.
 - **Done means verified** — an item moves to Done only after it is implemented *and* verified, with the verification recorded in the entry. Implemented but unverified stays In Progress.
 - **Never guess** — anything unconfirmed goes to Open Questions, not into Todo or Done as if settled.
-- **Scope** — a README describes what the project is and how to use it; ROADMAP.md carries what changes.
+- **Scope** — [README.md](./README.md) describes what the project is and how to use it today; ROADMAP.md carries what changes.
 
 ## Implementation Plans
 
 Create a plan under `docs/plans/` only when complexity, dependencies, sequencing, or acceptance checks need a durable artifact. Each plan links the governing spec when one exists. Detailed rules are in [WORKFLOW.md](./WORKFLOW.md).
 
-## Domain-Driven Design (DDD)
+## Domain Terms & Modeling
 
-This project follows DDD principles:
+Define settled project-specific terms once in [CONTEXT.md](./CONTEXT.md). Leave the glossary empty until such terms exist.
 
-- **Aggregate Roots** must be clearly identified in both specs and code. Each bounded context has explicit aggregate roots.
-- **Bounded Contexts** are delineated within this repo. Cross-context communication happens only through well-defined interfaces (as specified under `docs/`), not by reaching into another context's internals.
-- **Ubiquitous Language** is defined in [CONTEXT.md](./CONTEXT.md) and used consistently across specs and code.
-
-### Core Domain Concepts
-
-Defined in [CONTEXT.md](./CONTEXT.md) — the project glossary (aggregate roots, value objects, domain events). It is the single place a term is defined: do not restate definitions here or under `docs/`, link to it instead.
+If the project adopts domain-driven design, document its actual bounded contexts, the aggregate roots that enforce domain invariants, and the interfaces between contexts. A static site or thin client does not need a domain model just because it uses this scaffold.
 
 ## Conventions
 
@@ -89,6 +89,7 @@ Create each documentation directory when adding its first document.
 
 ```
 {{PROJECT}}/
+├── README.md          # Human-facing project overview and usage
 ├── AGENTS.md          # This file - project rules, conventions, and stack guide
 ├── CLAUDE.md          # → @AGENTS.md
 ├── CONTEXT.md         # Ubiquitous language (project glossary)

@@ -99,11 +99,11 @@ deps: ## Install / download all dependencies
 
 .PHONY: test
 test: ## Run tests
-	@echo "TODO: define test command"
+	$(error $@ is not configured; replace this recipe with the project test command)
 
 .PHONY: test-cover
 test-cover: ## Generate coverage report
-	@echo "TODO: define test-cover command"
+	$(error $@ is not configured; replace this recipe with the coverage command)
 
 # ==============================================================================
 # CODE QUALITY
@@ -111,15 +111,15 @@ test-cover: ## Generate coverage report
 
 .PHONY: lint
 lint: ## Run linter
-	@echo "TODO: define lint command"
+	$(error $@ is not configured; replace this recipe with the project lint command)
 
 .PHONY: fmt
 fmt: ## Format code
-	@echo "TODO: define fmt command"
+	$(error $@ is not configured; replace this recipe with the project formatting command)
 
 .PHONY: govulncheck
 govulncheck: ## Scan for known vulnerabilities in dependencies
-	@echo "TODO: define govulncheck command"
+	$(error $@ is not configured; configure the project scan or remove this prerequisite if inapplicable)
 
 .PHONY: check
 check: fmt lint govulncheck test ## Run all quality checks (fmt + lint + govulncheck + test)
