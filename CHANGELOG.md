@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/0xkangl/skills/compare/v2.0.0...v2.1.0) (2026-11-30)
+
+
+### Features
+
+* **code-conventions:** 添加 C# 与 .NET 开发规范 ([f69740b](https://github.com/0xkangl/skills/commit/f69740b9b4dbe02fa3cefd4298d0cb1e49a6bde7))
+
 ## [2.0.0](https://github.com/0xkangl/skills/compare/v1.5.0...v2.0.0) (2026-11-27)
 
 
