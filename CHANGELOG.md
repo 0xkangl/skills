@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.1.1](https://github.com/0xkangl/SKILLS/compare/v2.1.0...v2.1.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **codebase-audit:** 分开保存审计原件与复核结果以支持续跑 ([30e604c](https://github.com/0xkangl/SKILLS/commit/30e604c3ed2fcc4e9d90ed584a9733035dbc31fd))
+* **diagnose-and-fix:** 明确只诊断的停止点和修复方案选择 ([8da4cd3](https://github.com/0xkangl/SKILLS/commit/8da4cd31a418e51f26a2c04b4ecc4f43cfdf65fc))
+* **remediate-apply:** 保护并发状态回写并恢复中断提交 ([2e78fbd](https://github.com/0xkangl/SKILLS/commit/2e78fbda3d8dab48948e94a68131d2b0409c7e87))
+* **remediate-suggest:** 防止误用分析产物和覆盖同名文件 ([b82230e](https://github.com/0xkangl/SKILLS/commit/b82230edfca7d4cdcd4f7e450c9ae8756cab4a6e))
+
 ## [2.1.0](https://github.com/0xkangl/skills/compare/v2.0.0...v2.1.0) (2026-11-30)
 
 
