@@ -8,7 +8,7 @@ A recorded next step is context, not permission to act. Before continuing, verif
 
 ## In Progress
 
-<!-- `- <what>`. Move an item here when work actually starts, not when it is planned. -->
+<!-- `- <what>`. Move an item here when work starts. Keep implemented work here until verification passes. -->
 
 ## Blocked
 
@@ -16,7 +16,7 @@ A recorded next step is context, not permission to act. Before continuing, verif
 
 ## Open Questions
 
-<!-- Undecided or unconfirmed points. Anything not verified belongs here, never stated as fact elsewhere. -->
+<!-- Record questions that need an answer, including pending decisions and facts that still need confirmation. -->
 
 ## Todo
 
