@@ -188,7 +188,7 @@ tools: ## Install / update all dev tools
 	@echo "TODO: define tools install command"
 
 .PHONY: tools-check
-tools-check: ## Verify all required tools are installed
+tools-check: ## Report Docker, Fly.io CLI and Docker Compose availability (informational)
 	@echo "Checking tools..."
 	@which docker        > /dev/null 2>&1 && echo "  ✓ docker"        || echo "  ✗ docker        (https://docs.docker.com/get-docker/)"
 	@which flyctl        > /dev/null 2>&1 && echo "  ✓ flyctl"        || echo "  ✗ flyctl        (brew install flyctl)"
@@ -204,6 +204,6 @@ clean: ## Remove build artifacts and generated files
 	@echo "Cleaned."
 
 .PHONY: env-check
-env-check: ## Validate required environment variables are set
+env-check: ## Report whether DATABASE_URL is set (informational)
 	@echo "Checking required env vars..."
 	@test -n "$(DATABASE_URL)"   && echo "  ✓ DATABASE_URL"     || echo "  ✗ DATABASE_URL not set"

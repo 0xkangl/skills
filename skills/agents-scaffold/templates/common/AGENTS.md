@@ -10,7 +10,7 @@ This is a **single-repository** project. All code, specifications, contracts, an
 
 Record the project's stack and verification commands here **after running them**: a focused check for local edits, and the full check for cross-module changes or releases. State what each covers. `make help` lists scaffold targets; it does not verify the application. Wire the applicable checks to real commands and remove inapplicable prerequisites before using an aggregate check as evidence.
 
-If the project uses GitHub, maintain CI in `.github/workflows/` once the checks work locally. Add deployment or release workflows only after the project selects that process. Follow the `code-conventions` skill for CI and release practices.
+If the project uses GitHub, maintain CI in `.github/workflows/` once the checks work locally. Add deployment or release workflows only after the project selects that process.
 
 ## Specifications & Contracts
 
@@ -31,7 +31,7 @@ Apply the agent's configured global engineering guidelines to scope, autonomy, i
 
 - **Routine, reversible changes** with clear scope may be implemented directly. Do not create a spec, plan, approval pause, or test solely for ceremony.
 - Changes to **material behavior or contracts**, architecture, data handling, or migrations require the applicable spec to be updated before implementation.
-- Choose **proportionate verification** based on risk and observable outcomes. Add focused regression tests when they meaningfully protect changed behavior; use the `code-conventions` skill for test design after deciding tests are warranted.
+- Choose **proportionate verification** based on risk and observable outcomes. Add focused regression tests when they meaningfully protect changed behavior.
 - Request review or approval only when the user, project process, or a consequential unresolved choice requires it. Do not repeat a decision already authorized in the current task.
 
 Read [WORKFLOW.md](./WORKFLOW.md) when the task involves specs, contracts, implementation plans, or TDD.
@@ -73,7 +73,9 @@ If the project adopts domain-driven design, document its actual bounded contexts
 
 ### Convention Documents
 
-Universal cross-cutting conventions (HTTP/API design, observability, testing, commit messages, error codes, language-specific rules) are **not** duplicated here — reference the `code-conventions` skill at runtime. Project-private conventions are documented under `docs/`; add an index entry here when one is added.
+When available, use the `code-conventions` skill for HTTP/API design, observability, testing, commit messages, error codes, language-specific rules, CI, and releases. If the skill is unavailable, follow the project's documented conventions and verification commands unless the host requires the skill.
+
+Document project-private conventions under `docs/` and link each one as described below.
 
 ### Spec Document Index (Mandatory Maintenance)
 
@@ -81,7 +83,7 @@ Universal cross-cutting conventions (HTTP/API design, observability, testing, co
 
 **Exception**: Feature/requirement specs under `docs/specs/` are transient and numerous — they do **not** need an index entry.
 
-**How**: Every governing contract or convention document under `docs/` must appear either in the [Specifications & Contracts](#specifications--contracts) bullet list or the Repository Structure tree below, with its actual filename and relative link.
+**How**: Every governing contract or convention document under `docs/` must have a relative Markdown link in the [Specifications & Contracts](#specifications--contracts) list, using its actual filename.
 
 ## Repository Structure
 

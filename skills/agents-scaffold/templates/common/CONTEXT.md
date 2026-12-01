@@ -6,7 +6,7 @@ The **ubiquitous language** of this project. These terms MUST be used consistent
 
 ## Rules
 
-- Define what a term **is**, in one or two sentences. Not what it does.
+- Give a concise definition that distinguishes the term from related domain concepts. Keep implementation details in `docs/`.
 - When several words exist for one concept, **pick one** and list the rest under `_Avoid_`.
 - Only terms specific to this project's domain. General programming concepts (timeout, retry, DTO, pagination) do not belong here, however heavily they are used.
 - Add a term once it is settled, not before. An empty `Language` section is the correct state for a new project.

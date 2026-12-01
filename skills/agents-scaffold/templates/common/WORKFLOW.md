@@ -17,7 +17,7 @@ For changes that require a spec:
 2. Record observable acceptance criteria.
 3. Implement against the accepted requirements.
 
-Choose tests and other checks in proportion to risk. Prefer a focused failing regression test before implementation when it can demonstrate new or corrected behavior. Documentation, configuration, generated output, and low-impact mechanical changes may be verified directly when a mirrored test would add no signal. Once tests are warranted, follow the `code-conventions` skill for structure, naming, mocks, coverage, and integration boundaries.
+Choose tests and other checks in proportion to risk. Prefer a focused failing regression test before implementation when it can demonstrate new or corrected behavior. Documentation, configuration, generated output, and low-impact mechanical changes may be verified directly when a mirrored test would add no signal. Once tests are warranted, use the project's [Convention Documents](./AGENTS.md#convention-documents) for guidance on test structure, naming, mocks, coverage, and integration boundaries.
 
 ## Implementation plans
 

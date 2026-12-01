@@ -10,9 +10,9 @@ node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-ser
 node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-service --description '汇总每月账单'
 ```
 
-`--dir` 默认当前目录，`--name` 默认取目录名。可选的 `--description` 接受一行项目定位，只写入新 README。已有 Git 仓库沿用原分支，新仓库初始化在 `main`；`--no-git` 可跳过 Git 初始化。
+`--dir` 默认当前目录，`--name` 默认取目录名。可选的 `--description` 接受一行项目定位，只写入新 README。目标目录本身有 `.git` 时沿用其分支。否则脚本会在目标目录初始化 `main`，即使上级目录已是仓库。要沿用上级仓库，可加 `--no-git`。
 
-**已有项目：** 脚本生成整套模板。先对照 `--dry-run` 的路径确认范围。已有 `README.md` 和 `.gitignore` 在两种冲突策略下都保留，不改名、不合并；私有环境文件的忽略规则如有缺口，需另行核对补入。其他冲突默认备份为 `*.bak`（重名时追加序号），明确要覆盖时才在预览和正式命令上加 `--on-conflict overwrite`。
+**已有项目：** 脚本生成整套模板。先对照 `--dry-run` 的路径确认范围。已有 `README.md` 和 `.gitignore` 在两种冲突策略下都保留，不改名、不合并；私有环境文件的忽略规则如有缺口，需另行核对补入。其他冲突默认备份为 `*.bak`（重名时追加序号），`--on-conflict overwrite` 会覆盖本次运行中的全部冲突文件，只有全部获准覆盖时才在预览和正式命令上加此选项。
 
 ## 生成的文件
 

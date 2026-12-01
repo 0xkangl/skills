@@ -89,10 +89,10 @@ release-check: lint test ## Pre-release checks (lint + test)
 # 不接面板的 GitHub App / Git 集成 —— 那会把构建配置与触发条件放到仓库之外。
 
 .PHONY: deploy-preflight
-deploy-preflight: ## Verify wrangler, config, credentials, and warn on dirty git tree
+deploy-preflight: ## Check Wrangler availability and config file presence, report missing token or dirty tree
 	@$(WRANGLER) --version > /dev/null 2>&1 || (echo "wrangler not found. Install: npm i -D wrangler" && exit 1)
 	@test -f $(WRANGLER_CONFIG) || (echo "$(WRANGLER_CONFIG) not found. Copy wrangler.jsonc.example -> wrangler.jsonc" && exit 1)
-	@test -n "$(CLOUDFLARE_API_TOKEN)" || echo "NOTE: CLOUDFLARE_API_TOKEN not set, falling back to 'wrangler login' session (CI must set the token)"
+	@test -n "$(CLOUDFLARE_API_TOKEN)" || echo "NOTE: CLOUDFLARE_API_TOKEN is unset (required in CI). Local Wrangler login status is unchecked."
 	@test -z "$$(git status --porcelain 2>/dev/null)" || echo "WARNING: deploying with uncommitted changes"
 
 .PHONY: deploy-dry-run
@@ -128,7 +128,7 @@ secrets-list: ## List secrets (names only)
 # ==============================================================================
 
 .PHONY: tools-check
-tools-check: ## Verify all required tools are installed
+tools-check: ## Report Node and Wrangler availability (informational)
 	@echo "Checking tools..."
 	@which node            > /dev/null 2>&1 && echo "  ✓ node"     || echo "  ✗ node     (https://nodejs.org/)"
 	@$(WRANGLER) --version > /dev/null 2>&1 && echo "  ✓ wrangler" || echo "  ✗ wrangler (npm i -D wrangler)"

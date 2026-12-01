@@ -18,7 +18,7 @@
 
   // 非敏感、启动后通常不改的配置放这里 —— 入仓、可 review，改动需重新 deploy 才生效。
   // 敏感项一律 `wrangler secret put`，不要写进 vars(vars 明文入仓且面板可见)；
-  // 同名 secret 会覆盖 vars，同一个 key 不要两处都写。本地开发用 .dev.vars(已 gitignore)。
+  // 同名 secret 会覆盖 vars，同一个 key 不要两处都写。本地写入 `.dev.vars` 前，确认目标仓库已忽略该文件且未跟踪它。
   "vars": {
     "APP_ENV": "production",
     "LOG_LEVEL": "info",
