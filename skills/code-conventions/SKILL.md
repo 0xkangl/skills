@@ -27,7 +27,7 @@ description: Use when writing or reviewing code, maintaining project documentati
 | 分支、暂存、忽略规则与 CI | [仓库工作流](references/repository-workflow.md) |
 | 提交类型、范围、主题及破坏性变更 | [提交信息](references/conventional-commits.md) |
 | 构建阶段、缓存、运行用户与镜像凭据 | [Docker](references/docker.md) |
-| 发版资料、权限、配置与密钥归属、验证、回滚、Fly.io 或 Cloudflare | [部署](references/deployment.md) |
+| 服务接入 Fly.io、Cloudflare Workers 或 Pages，部署配置、脚本、文档与凭据的归属，发布验证与回滚 | [部署](references/deployment.md) |
 | 迁移锁、前滚、兼容发布与分批回填 | [数据库迁移](references/db-migrations.md) |
 
 ## 语言与框架

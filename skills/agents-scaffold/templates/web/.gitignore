@@ -19,11 +19,6 @@ Thumbs.db
 !.env.example
 !.env.*.example
 .claude/settings.local.json
-.dev.vars
-.dev.vars.*
-
-# Wrangler local state
-.wrangler/
 
 # Build output
 /dist/

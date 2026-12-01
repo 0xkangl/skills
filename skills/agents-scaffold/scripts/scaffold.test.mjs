@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,8 +51,8 @@ function checkDocumentLinks(dir, doc) {
   return linkedFiles;
 }
 
-function make(dir, target) {
-  const result = spawnSync('make', [target], { cwd: dir, encoding: 'utf8' });
+function make(dir, ...args) {
+  const result = spawnSync('make', args, { cwd: dir, encoding: 'utf8' });
   if (result.error) throw result.error;
   return { status: result.status, output: result.stdout + result.stderr };
 }
@@ -110,16 +110,13 @@ for (const { template, role } of stacks) {
     assert.equal(existsSync(join(dir, '.git')), false);
     assert.equal(existsSync(join(dir, 'AGENTS.md.bak')), false);
     assert.equal(existsSync(join(dir, 'CLAUDE.md.bak')), false);
-    assert.equal(existsSync(join(dir, 'fly.toml.example')), template === 'server');
-    assert.equal(existsSync(join(dir, 'wrangler.jsonc.example')), template === 'web');
+    const providerConfigs = readdirSync(dir).filter((name) => /^(?:fly(?:\.[\w-]+)*\.toml|wrangler\.(?:toml|jsonc?))\b/i.test(name));
+    assert.deepEqual(providerConfigs, []);
     assert.equal(existsSync(join(dir, '.env.example')), template !== 'client');
-    if (template === 'server') assert.match(read(dir, 'fly.toml.example'), /^app\s+= "my-app"$/m);
-    if (template === 'web') assert.match(read(dir, 'wrangler.jsonc.example'), /"name": "my-app-staging"/);
 
     const files = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md',
       '.gitignore', '.claude/settings.json', 'Makefile'];
-    if (template === 'server') files.push('.env.example', 'fly.toml.example');
-    if (template === 'web') files.push('.env.example', 'wrangler.jsonc.example');
+    if (template !== 'client') files.push('.env.example');
     for (const file of files) assert.doesNotMatch(read(dir, file), renderMarkers, file);
   });
 
@@ -149,10 +146,10 @@ for (const { template, role } of stacks) {
     const dir = join(sandbox(t), 'ignore-demo');
     success(['--template', template, '--dir', dir]);
     const ignored = ['.env', '.env.production', '.claude/settings.local.json', 'tmp/work.txt'];
-    if (template === 'web') ignored.push('.dev.vars', '.dev.vars.production', '.wrangler/state/db');
     const allowed = ['.env.example', '.env.production.example', '.claude/settings.json'];
+    const providerPaths = template === 'web' ? ['.dev.vars', '.dev.vars.production', '.wrangler/state/db'] : [];
     const output = execFileSync('git', ['-c', 'core.excludesFile=/dev/null', 'check-ignore', '--no-index', '--stdin'], {
-      cwd: dir, encoding: 'utf8', input: [...ignored, ...allowed].join('\n') + '\n',
+      cwd: dir, encoding: 'utf8', input: [...ignored, ...allowed, ...providerPaths].join('\n') + '\n',
     });
 
     assert.deepEqual(output.trimEnd().split('\n').sort(), ignored.sort());
@@ -216,13 +213,49 @@ for (const { template, role } of stacks) {
   }
 }
 
+for (const template of ['server', 'web']) {
+  test(`${template} generates guidance, commands and environment examples without provider settings`, (t) => {
+    const dir = join(sandbox(t), 'config-demo');
+    success(['--template', template, '--dir', dir, '--no-git']);
+
+    const providerSetting = /cloudflare|wrangler|flyctl|fly\.(?:io|toml)|\b(?:FLY|CF)_[A-Z0-9_]+/i;
+    const files = ['AGENTS.md', 'Makefile', '.env.example'];
+    assert.deepEqual(files.filter((file) => providerSetting.test(read(dir, file))), []);
+  });
+
+  test(`${template} make help lists build and release checks without deployment targets`, (t) => {
+    const dir = join(sandbox(t), 'commands-demo');
+    success(['--template', template, '--dir', dir, '--no-git']);
+
+    const help = make(dir, 'help', 'CYAN=', 'RESET=');
+    assert.equal(help.status, 0, help.output);
+    assert.match(help.output, /^\s*build\s/m);
+    assert.match(help.output, /^\s*release-check\s/m);
+    assert.doesNotMatch(help.output, /^\s*(?:deploy(?:-[\w-]+)?|rollback|logs|ssh|scale|secrets-list)\s/m);
+  });
+
+  test(`${template} tools-check does not invoke a deployment CLI`, (t) => {
+    const dir = join(sandbox(t), 'tools-demo');
+    success(['--template', template, '--dir', dir, '--no-git']);
+
+    const commands = make(dir, '-n', 'tools-check');
+    assert.equal(commands.status, 0, commands.output);
+    assert.match(commands.output, template === 'server' ? /docker compose/ : /\bnode\b/);
+    assert.doesNotMatch(commands.output, /flyctl|wrangler/i);
+  });
+}
+
 test('keeps a project name ending in the stack name', (t) => {
   const dir = join(sandbox(t), 'demo-server');
   mkdirSync(dir);
   success(['--template', 'server', '--no-git'], { cwd: dir });
   assert.equal(read(dir, 'AGENTS.md').split('\n')[0], '# demo-server');
   assert.match(read(dir, 'Makefile'), /^APP_NAME\s+:= demo-server$/m);
-  assert.match(read(dir, 'fly.toml.example'), /^app\s+= "demo-server"$/m);
+  const docker = make(dir, '-n', 'docker-build', 'db-up', 'db-down');
+  assert.equal(docker.status, 0, docker.output);
+  assert.match(docker.output, /docker build\s.*-t demo-server:latest\b/);
+  assert.match(docker.output, /docker compose up\b/);
+  assert.match(docker.output, /docker compose down\b/);
 });
 
 test('initializes an empty repository on main and reuses an existing branch', (t) => {

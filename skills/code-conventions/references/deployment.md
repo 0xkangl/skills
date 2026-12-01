@@ -1,6 +1,19 @@
 # Deployment & Release Convention
 
-首次部署前更新[部署或发布文档](project-documentation.md#readme-与详细文档)，在 README 提供入口。
+用户要求接入明确的部署方案时，在目标服务添加所需文件。只讨论平台选择时，先说明取舍。仅指定 Cloudflare 时，先查目标服务是否已采用 Workers 或 Pages，仍无法确定再向用户确认。
+
+## 接入时的文件归属
+
+先找到实际部署单元，核对现有配置、构建入口、产物和目标环境。单服务仓库通常从仓库根执行，多服务仓库按服务定位。首次接入和后续调整都按以下归属增量修改已有文件。
+
+| 内容 | 在目标项目中的位置 |
+|---|---|
+| 平台配置 | 沿用该服务已有的配置路径和格式。新增时放在服务根目录，Fly.io 用 `fly.toml`，Workers 用 `wrangler.jsonc`，Pages 按 §6.8 配置。发布命令与 CI 使用同一工作目录和配置文件。 |
+| 发布命令 | 沿用服务已有的 Makefile 目标、`package.json` scripts 或发布脚本。需要编排多条命令时，把实现放到现有脚本目录（缺省为服务的 `scripts/`），本地与 CI 调用同一入口。 |
+| 项目说明 | 将目标环境、命令及其工作目录、凭据来源、验证和回滚写入已有运维文档，缺省用服务的 `docs/deployment.md`。从 README 链接到正文。项目使用 `AGENTS.md` 时，在适用于该服务的指令中保留文档入口和必要约束。[项目文档规范](project-documentation.md#readme-与详细文档) |
+| 自动发布 | 项目明确需要自动发布时，复用现有 CI。GitHub Actions 的 workflow 放在仓库根的 `.github/workflows/`，部署步骤切到目标服务并调用其发布入口，按目标环境注入部署凭据（§7）。 |
+
+只要求准备接入时，以本地构建、配置与产物路径核对为验收。创建云资源、写入远程密钥或实际发布按 §2 的授权范围执行。
 
 ## 1. Design Principles
 
@@ -30,14 +43,14 @@
 | 部署 CLI | `brew install flyctl` / `npm i -D wrangler` | 本地 + CI 镜像 | 版本入仓（依赖清单 / `make tools-check`） |
 | 本地登录态 | `flyctl auth login` / `wrangler login` | 本地 keychain | 否 |
 | CI 部署 token（最小权限、可撤销） | 平台生成（§5.1 / §6.2） | CI secret | 否 |
-| 账号 / 应用标识（Account ID、app 名、project 名） | 平台 | 平台配置文件 | **是** |
-| 环境划分（staging / production 各自的 app 名） | 项目决定 | 各自配置文件 | **是** |
+| 应用 / 项目标识与环境 | 项目与平台 | 服务的平台配置或发布入口。Fly 各环境使用独立配置，Workers 用顶层配置及所需命名环境，Pages 使用项目及其生产／预览环境 | **是** |
+| Cloudflare Account ID | 平台 | GitHub Actions Variable，其他场景按 §6.2 | 按实际来源 |
 | 域名与 DNS 管理权 | 注册商 / DNS 服务商 | 平台域名绑定 | 否 |
 | 数据库 / 缓存实例与连接串 | 托管服务控制台 | 平台 secret | 否（名字入 `.env.example`） |
 | 运行时密钥（JWT 签名密钥、pepper、第三方 key） | 256 位对称密钥用 `openssl rand -hex 32`，非对称算法生成对应密钥对，第三方 key 由提供方签发 | 平台 secret | 否（名字入 `.env.example`） |
 | 非敏感运行时配置清单 | [configuration.md](./configuration.md) §3 | 平台配置文件的 `[env]` / `vars` | **是** |
 | 日志 / 指标去向 | 平台自带或外部服务 | 配置文件（接入密钥走 secret） | 去向入仓 |
-| 回滚预案与责任人 | 项目决定 | 模块 `AGENTS.md` / `docs/` | **是** |
+| 回滚预案与责任人 | 项目决定 | 服务对应的部署文档 | **是** |
 
 **准备顺序**：账号与付费 → 安装并登录 CLI → 创建 app / project（**先不部署**）→ 准备外部依赖（DB / KV / 队列）→ 灌密钥 → 首次部署 → 绑定域名与 TLS → 配置日志与告警。
 
@@ -47,19 +60,19 @@
 
 1. **值敏感吗**（泄露即事故）？→ secret。
 2. **启动后基本不变、且随代码一起 review 更有价值吗**？→ 平台配置文件。
-3. **多环境复用同一份配置吗**？→ 仍留在配置文件，用各环境的 override 段区分。
+3. **值随环境变化吗**？→ 放在对应环境的配置文件或环境段，密钥在该环境单独设置。
 
 | 分类 | 判据 | Fly.io | Cloudflare | 典型 key |
 |---|---|---|---|---|
 | 非敏感 · 稳定 | 不敏感 + 启动后通常不改 | `fly.toml` 的 `[env]` | `wrangler.jsonc` 的 `vars` | `APP_ENV`、`PORT`、`LOG_LEVEL`、`LOG_FORMAT`、`METRICS_PORT`、`DEFAULT_LOCALE`、`CACHE_KEY_PREFIX`、feature flag |
-| 敏感 | 凭据或泄露会造成风险 | `flyctl secrets set` | `wrangler secret put` | `DATABASE_URL`、`CACHE_REDIS_URL`、`QUEUE_REDIS_URL`、`JWT_SIGNING_KEY`、`APP_PEPPER`、`INTERNAL_TOKEN`、`<MODULE>_INTERNAL_TOKEN`、第三方 API key |
-| 本地开发 | 只在本机生效 | `.env`（已 gitignore） | `.dev.vars`（已 gitignore） | 上述两类的本地值 |
+| 运行时密钥 | 服务运行时读取的敏感值 | `flyctl secrets set` | Workers 用 `wrangler secret put`，Pages Functions 用 `wrangler pages secret put` | `DATABASE_URL`、`CACHE_REDIS_URL`、`QUEUE_REDIS_URL`、`JWT_SIGNING_KEY`、`APP_PEPPER`、`INTERNAL_TOKEN`、`<MODULE>_INTERNAL_TOKEN`、第三方 API key |
+| 本地开发 | 只在本机生效 | 服务使用的本地环境文件，如 `.env` | 随 Wrangler 配置放置的 `.dev.vars` 或项目已有的 `.env`（见 §6.6） | 上述两类的本地值 |
 
 **规则：**
 
 - **同一个 key 不得同时出现在配置文件与 secret 中**。按环境只保留一个配置来源。
 - **生效方式不同**：改 `[env]` / `vars` 必须重新 `deploy` 才生效；`flyctl secrets set` 默认触发滚动重启（`--stage` 可暂存，随下次 deploy 生效），Workers 的 `wrangler secret put` 会创建并部署新版本；分阶段发布用 `wrangler versions secret put` 后再部署。
-- 敏感变量的**名字**仍必须出现在 `.env.example`（[configuration.md](./configuration.md) §2），否则接手的人不知道该设哪些。
+- 服务读取的运行时密钥在该服务的 `.env.example` 中只列名称或占位值（[配置规范](configuration.md) §2）。部署 CLI 使用本地登录态或按环境注入的 CI token，部署文档记录认证方式和所需键名。前端构建仅接收可公开的值。
 - 变量名、是否必填、默认值一律以 [configuration.md](./configuration.md) §3 为准，平台配置文件里不重新定义语义。
 - 平台配置文件（`fly.toml` / `wrangler.jsonc`）**入仓并参与 code review**；它属于契约的一部分，不是本地草稿。
 
@@ -92,6 +105,7 @@
 
 ### 5.1 准备
 
+- 从服务的实际构建上下文核对 Dockerfile 或镜像、监听端口和已有健康路由，再填写相应配置。已有 Fly app 和配置时直接沿用，首次创建资源适用 §5.2。[Fly 应用配置](https://docs.fly.io/reference/configuration)
 - Fly 账号与组织，`flyctl auth login`。
 - app 名（建议与仓库名一致，如 `acme-server`；staging 用 `acme-server-staging`）、`primary_region`。
 - CI 部署 token：`flyctl tokens create deploy --app <app>` → 存为 CI secret `FLY_API_TOKEN`。**不要用账号级个人 token 做 CI 部署**，deploy token 只能部署这一个 app，泄露面最小。
@@ -195,7 +209,7 @@ flyctl ssh console --app <app>       # 进实例排查
 
 ### 6.1 为什么不用面板的 Git 集成
 
-使用 GitHub 托管的 Cloudflare 项目，通过 GitHub Actions 调用 `wrangler` CLI 部署；不采用安装 Cloudflare GitHub App、连接仓库的托管构建部署方案。GitHub Actions workflow 是本方案的执行入口。
+在 GitHub 托管且需要自动发布时，让 GitHub Actions 调用项目已有的 Wrangler 发布入口。构建配置和触发条件随 workflow 入仓，避免与平台托管的 Git 集成重复发布。
 
 将部署命令、目标、触发条件和非敏感配置纳入版本控制，本地与 CI 使用相同 CLI 和最小权限 token。Workers 使用 `wrangler deploy`，Pages 使用 `wrangler pages deploy`。
 
@@ -214,7 +228,7 @@ flyctl ssh console --app <app>       # 进实例排查
 - 本地通过环境变量提供 token 与 Account ID；token 可存放在未纳管的本地配置中，**绝不入仓**。
 - token 轮换：泄露或成员离职即在面板 Roll/Delete，仓库无需改动。
 
-### 6.3 首次上线顺序
+### 6.3 Workers 首次上线顺序
 
 以下 `wrangler` 表示项目锁定的 CLI。通过 npm script 或 `npm exec --offline -- wrangler …` 运行已安装的本地版本。
 
@@ -230,7 +244,7 @@ wrangler tail                               # 观察窗内盯日志
 
 ### 6.4 `wrangler.jsonc` 骨架
 
-`vars` 只放非敏感配置（§3）；密钥一律 `wrangler secret put`：
+以下示例适用于有脚本入口的 Worker。按实际入口、框架适配器或静态资源目录、已验证的兼容日期及所用绑定填写配置。`vars` 只放非敏感值（§3）。[Wrangler 配置](https://developers.cloudflare.com/workers/wrangler/configuration/)
 
 ```jsonc
 {
@@ -283,7 +297,7 @@ wrangler secret list                    # 只列名字
 wrangler secret delete KEY
 ```
 
-本地开发把同名密钥写进 `.dev.vars`（必须 gitignore），`wrangler dev` 会自动加载——不要为了本地方便把值挪进 `vars`。
+本地运行时密钥沿用项目选用的 `.dev.vars` 或 `.env`，与 Wrangler 配置同目录。接入 Wrangler 时在作用于该服务的 `.gitignore` 中忽略 `.wrangler/` 和本地密钥文件（使用 `.dev.vars` 时覆盖 `.dev.vars`、`.dev.vars.*`）。填写真实值前，按实际路径运行 `git check-ignore -v -- .dev.vars` 和 `git ls-files -- .dev.vars`，确认忽略规则命中且文件未被跟踪。[本地密钥配置](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets)
 
 ### 6.7 回滚
 
@@ -292,11 +306,13 @@ wrangler deployments list      # 找上一个已知良好的 version id
 wrangler rollback [<version-id>]
 ```
 
-### 6.8 Pages（纯静态前端）
+### 6.8 Pages（发布 Web 构建产物）
+
+部署已构建的静态产物，输出目录以项目实际构建结果为准。采用 Wrangler 文件管理 Pages 配置时，将 `pages_build_output_dir` 指向该目录。已有 Pages 项目先核对线上配置。[Pages 配置](https://developers.cloudflare.com/pages/functions/wrangler-configuration/) · [上传构建产物](https://developers.cloudflare.com/pages/get-started/direct-upload/)
 
 ```bash
 wrangler pages deploy ./dist --project-name=acme-web
-wrangler pages secret put API_TOKEN --project-name=acme-web
+wrangler pages secret put UPSTREAM_API_KEY --project-name=acme-web  # 仅在 Pages Functions 使用该密钥时
 ```
 
 Pages 同样只用 CLI + API token：项目在面板创建一次（或 `wrangler pages project create`），此后所有部署与变量设置都走命令行，不接 Git 集成。
@@ -308,24 +324,26 @@ Pages 同样只用 CLI + API token：项目在面板创建一次（或 `wrangler
 部署 workflow 的基本顺序：拉代码 → 跑检查与构建 → 用 token 部署 → 部署后验证。凭据来自仓库 secret，命令与本地完全一致。仅运行检查的 CI 见[仓库工作流规范](repository-workflow.md#github-actions-持续集成)。
 
 ```yaml
-# Fly.io：构建与 staging 验证已在前置任务完成
-- run: make release-check
-- run: flyctl deploy --app acme-server --config fly.toml --image "${RELEASE_IMAGE:?缺少构建产物}"
+# 例：billing 的发布脚本读取指定镜像和目标环境
+- name: Deploy billing
+  working-directory: services/billing
+  run: bash scripts/release.sh production
   env:
     FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
     RELEASE_IMAGE: ${{ needs.build.outputs.image }}
 ```
 
 ```yaml
-# Cloudflare：已下载经 staging 验证的同一产物目录
-- run: make check
-- run: npx wrangler deploy ./dist/worker/index.js --no-bundle
+# 例：web 的包脚本用锁定的 Wrangler 发布已验证的 Worker 产物
+- name: Deploy web
+  working-directory: apps/web
+  run: npm run deploy:production
   env:
     CLOUDFLARE_API_TOKEN:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
     CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
 ```
 
-上例为部署步骤片段；完整 workflow 还需按项目配置检出代码、工具链与依赖安装、一次构建及产物保存/传递、staging 验证和 production 门禁。`needs.build.outputs.image` 表示构建任务输出的镜像 digest 引用，任务名与依赖关系按项目配置；Worker 输出目录在部署前恢复并核对摘要。使用项目锁定的 wrangler 版本。GitHub Actions 的非敏感配置通过 `vars` 读取，凭据通过 `secrets` 读取，再映射到部署步骤的 `env`。参考 [GitHub Variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)、[GitHub Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) 与 [Cloudflare GitHub Actions 部署说明](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)。
+示例假设两个服务已有上述发布入口，工作目录、命令和参数按实际项目替换。完整 workflow 先完成检出、工具链与依赖安装、检查、一次构建、staging 验证及 production 门禁。`needs.build.outputs.image` 是构建任务输出的镜像 digest 引用，Fly 脚本按 §5.4 发布该镜像。Worker 的包脚本按 §6.5 发布已恢复并核对摘要的产物。GitHub Actions 的非敏感配置通过 `vars` 读取，凭据通过 `secrets` 读取，再映射到部署步骤的 `env`。[GitHub Variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables) · [GitHub Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) · [Cloudflare GitHub Actions 部署说明](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
 
 - 生产部署只从受保护分支/tag 触发，并遵循项目配置的审批门禁；用户已授权不代表可以绕过门禁，门禁已满足也不要求额外发明一轮对话确认。
 - CI 日志绝不回显密钥值；只打印 key 名与部署结果。

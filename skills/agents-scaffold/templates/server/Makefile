@@ -14,15 +14,13 @@ BUILD_TIME      := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 # Database
 DATABASE_URL    ?= $(shell grep -E '^DATABASE_URL' .env 2>/dev/null | cut -d= -f2-)
 
-# Docker / Fly.io
+# Docker
 DOCKER_IMAGE    ?= $(APP_NAME)
 DOCKER_TAGS     := -t $(DOCKER_IMAGE):$(VERSION) -t $(DOCKER_IMAGE):latest
 DOCKER_BUILD_ARGS := \
 	--build-arg VERSION="$(VERSION)" \
 	--build-arg COMMIT="$(COMMIT)" \
 	--build-arg BUILD_TIME="$(BUILD_TIME)"
-FLY_APP         ?= $(APP_NAME)
-FLY_CONFIG      ?= fly.toml
 
 # Colors
 CYAN  := \033[36m
@@ -140,46 +138,6 @@ docker-build: ## Build Docker image without running checks
 	docker build $(DOCKER_TAGS) $(DOCKER_BUILD_ARGS) .
 
 # ==============================================================================
-# DEPLOYMENT (Fly.io)
-# ==============================================================================
-
-.PHONY: deploy-preflight
-deploy-preflight: ## Verify flyctl, config, and warn on dirty git tree
-	@which flyctl > /dev/null 2>&1 || (echo "flyctl not found. Install: https://fly.io/docs/hands-on/install-flyctl/" && exit 1)
-	@test -f $(FLY_CONFIG) || (echo "$(FLY_CONFIG) not found. Copy fly.toml.example → fly.toml or run: flyctl launch" && exit 1)
-	@if echo "$(VERSION)" | grep -q dirty; then \
-		echo "WARNING: deploying with uncommitted changes ($(VERSION))"; \
-	fi
-
-.PHONY: deploy
-deploy: release-check deploy-preflight ## Run release checks then deploy to Fly.io
-	flyctl deploy --app $(FLY_APP) --config $(FLY_CONFIG) $(DOCKER_BUILD_ARGS)
-
-.PHONY: deploy-fast
-deploy-fast: deploy-preflight ## Deploy to Fly.io without running checks
-	flyctl deploy --app $(FLY_APP) --config $(FLY_CONFIG) $(DOCKER_BUILD_ARGS)
-
-.PHONY: deploy-status
-deploy-status: ## Show Fly.io app status
-	flyctl status --app $(FLY_APP)
-
-.PHONY: logs
-logs: ## Stream live logs from Fly.io (Ctrl+C to stop)
-	flyctl logs --app $(FLY_APP)
-
-.PHONY: ssh
-ssh: ## Open SSH console on Fly.io instance
-	flyctl ssh console --app $(FLY_APP)
-
-.PHONY: scale
-scale: ## Show current VM scale info on Fly.io
-	flyctl scale show --app $(FLY_APP)
-
-.PHONY: secrets-list
-secrets-list: ## List Fly.io secrets (names only)
-	flyctl secrets list --app $(FLY_APP)
-
-# ==============================================================================
 # TOOLCHAIN
 # ==============================================================================
 
@@ -188,10 +146,9 @@ tools: ## Install / update all dev tools
 	@echo "TODO: define tools install command"
 
 .PHONY: tools-check
-tools-check: ## Report Docker, Fly.io CLI and Docker Compose availability (informational)
+tools-check: ## Report Docker and Docker Compose availability (informational)
 	@echo "Checking tools..."
 	@which docker        > /dev/null 2>&1 && echo "  ✓ docker"        || echo "  ✗ docker        (https://docs.docker.com/get-docker/)"
-	@which flyctl        > /dev/null 2>&1 && echo "  ✓ flyctl"        || echo "  ✗ flyctl        (brew install flyctl)"
 	@which docker        > /dev/null 2>&1 && docker compose version > /dev/null 2>&1 && echo "  ✓ docker compose" || echo "  ✗ docker compose (included with Docker Desktop)"
 
 # ==============================================================================
