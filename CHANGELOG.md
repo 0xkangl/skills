@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.2.0](https://github.com/0xkangl/SKILLS/compare/v2.1.1...v2.2.0) (2026-12-01)
+
+
+### Features
+
+* **agents-scaffold:** 将 Fly.io 和 Cloudflare 部署改为按需接入 ([0644e27](https://github.com/0xkangl/SKILLS/commit/0644e2707ff7e627e382e89264f2768deae49348))
+* **agents-scaffold:** 生成项目 README，保留已有配置并拒绝未配置的检查 ([d577d64](https://github.com/0xkangl/SKILLS/commit/d577d648a08966f71f129e49e795ffcba2b8475d))
+
+
+### Bug Fixes
+
+* **agents-scaffold:** 明确局部生成、Git 初始化和待验收工作的处理规则 ([8877c66](https://github.com/0xkangl/SKILLS/commit/8877c66976fd9210ddb01f4d0ae5c4d1feca3c5f))
+* **agents-scaffold:** 明确覆盖授权和失败恢复范围，纠正模板检查说明 ([a41007d](https://github.com/0xkangl/SKILLS/commit/a41007d628c17cb3fc31de63ad22eec3897dfc6d))
+
 ## [2.1.1](https://github.com/0xkangl/SKILLS/compare/v2.1.0...v2.1.1) (2026-11-30)
 
 
