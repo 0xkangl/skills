@@ -30,7 +30,7 @@ node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-ser
 
 ## 产物与验收
 
-- `README.md` 面向项目使用者；`AGENTS.md` 维护项目约定，`CLAUDE.md` 指向它。术语、进度、详细开发流程分别见 `CONTEXT.md`、`ROADMAP.md`、`WORKFLOW.md`。契约与项目私有约定放在 `docs/`，功能规格与计划分别放在 `docs/specs/`、`docs/plans/`；有内容时再建目录。
+- `README.md` 面向项目使用者。`AGENTS.md` 维护项目约定。术语、进度、详细开发流程分别见 `CONTEXT.md`、`ROADMAP.md`、`WORKFLOW.md`。契约与项目私有约定放在 `docs/`，功能规格与计划分别放在 `docs/specs/`、`docs/plans/`；有内容时再建目录。
 - 对照预览检查实际落盘文件和新文档的相对链接。核对模板自带的占位符已替换，配置示例按原意保留。向新 README 写入 `--description` 时，将项目定位与用户原文比对，包括其中形似占位符的文本。新仓库用 `git check-ignore` 核实私有配置被忽略、无密钥示例可跟踪。若 `.gitignore` 被保留，按它的真实规则说明缺口，不擅改已有例外；`--no-git` 且无仓库时不声称做过 Git 验证。
 - 区分“脚手架生成并核对”和“应用已启动、测试通过或已部署”。只报告实际执行的检查和范围，不把占位命令或模板测试当作应用验证，也不为验收执行部署。
 - 转述 `created:`、`kept:` 及全部 `backed up:` 路径。若中途失败，转述 stderr 的备份和 `partial:` 清单。新建目标时清单只记根目录，已有目标时清单不含直接覆盖的文件。若使用了覆盖策略，即使没有 `partial:`，也要对照预览核实受影响路径，并标明无法确认的覆盖。清理前核对具体路径和授权，保留备份、已有的 `.git` 和用户文件。

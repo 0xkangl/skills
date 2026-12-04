@@ -19,9 +19,9 @@ node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-ser
 ## 生成的文件
 
 - `README.md` 为人提供项目定位（如已知）和现有文档入口；可运行的安装、使用说明在项目接通后再添加。
-- `AGENTS.md` 汇集项目规则与技术栈说明。`CLAUDE.md` 指向它。`CONTEXT.md` 维护术语；`ROADMAP.md` 记录进度，不授予执行权限；`WORKFLOW.md` 说明何时更新规格、编写计划及选择 SDD/TDD。
+- `AGENTS.md` 汇集项目规则与技术栈说明。`CONTEXT.md` 维护术语；`ROADMAP.md` 记录进度，不授予执行权限；`WORKFLOW.md` 说明何时更新规格、编写计划及选择 SDD/TDD。
 - 各栈带有 Makefile。`make help` 列出目标。`make test`、`make check` 及适用的 `make release-check` 在所需检查尚未接入时会失败并指出缺项。后端和 Web 的部署平台可在初始化后选择，选定后再向目标服务添加配置、发布命令和部署说明。
-- 新 `.gitignore` 排除 `.env`、环境专用配置、`.claude/settings.local.json`，允许跟踪无密钥的 `.env.example`、`.env.*.example` 和团队共用的 `.claude/settings.json`。
+- 新 `.gitignore` 排除 `.env`、环境专用配置，允许跟踪无密钥的 `.env.example` 和 `.env.*.example`。
 
 添加文档时再创建相应目录。契约与私有约定放在 `docs/`，功能规格放在 `docs/specs/`，实施计划放在 `docs/plans/`。
 

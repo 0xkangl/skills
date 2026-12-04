@@ -90,6 +90,7 @@ for (const { template, role } of stacks) {
     assert.ok(preview.includes(dir));
     assert.ok(preview.includes('my-app'));
     assert.ok(preview.includes(template));
+    assert.doesNotMatch(preview, /CLAUDE\.md|\.claude\//);
     assert.equal(existsSync(dir), false);
 
     const summary = success(args);
@@ -100,7 +101,8 @@ for (const { template, role } of stacks) {
     assert.ok(agents.includes(role));
     assert.ok(agents.includes('single-repository'));
     assert.doesNotMatch(agents, /<!-- STACK_GUIDE -->|\{\{PROJECT\}\}/);
-    assert.equal(read(dir, 'CLAUDE.md').trim(), '@AGENTS.md');
+    assert.equal(existsSync(join(dir, 'CLAUDE.md')), false);
+    assert.equal(existsSync(join(dir, '.claude')), false);
     assert.match(read(dir, 'Makefile'), /^APP_NAME\s+:= my-app$/m);
     const agentLinks = checkDocumentLinks(dir, 'AGENTS.md');
     for (const [doc, title] of [['CONTEXT.md', 'Context'], ['ROADMAP.md', 'Roadmap'], ['WORKFLOW.md', 'Development Workflow']]) {
@@ -111,13 +113,11 @@ for (const { template, role } of stacks) {
     assert.equal(existsSync(join(dir, 'docs')), false);
     assert.equal(existsSync(join(dir, '.git')), false);
     assert.equal(existsSync(join(dir, 'AGENTS.md.bak')), false);
-    assert.equal(existsSync(join(dir, 'CLAUDE.md.bak')), false);
     const providerConfigs = readdirSync(dir).filter((name) => /^(?:fly(?:\.[\w-]+)*\.toml|wrangler\.(?:toml|jsonc?))\b/i.test(name));
     assert.deepEqual(providerConfigs, []);
     assert.equal(existsSync(join(dir, '.env.example')), isService);
 
-    const files = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md',
-      '.gitignore', '.claude/settings.json', 'Makefile'];
+    const files = ['AGENTS.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md', '.gitignore', 'Makefile'];
     if (isService) files.push('.env.example');
     for (const file of files) assert.doesNotMatch(read(dir, file), renderMarkers, file);
   });
@@ -147,8 +147,8 @@ for (const { template, role } of stacks) {
   test(`${template} git ignores local secrets and keeps shareable examples visible`, (t) => {
     const dir = join(sandbox(t), 'ignore-demo');
     success(['--template', template, '--dir', dir]);
-    const ignored = ['.env', '.env.production', '.claude/settings.local.json', 'tmp/work.txt'];
-    const allowed = ['.env.example', '.env.production.example', '.claude/settings.json'];
+    const ignored = ['.env', '.env.production', 'tmp/work.txt'];
+    const allowed = ['.env.example', '.env.production.example'];
     const providerPaths = template === 'web' ? ['.dev.vars', '.dev.vars.production', '.wrangler/state/db'] : [];
     const output = execFileSync('git', ['-c', 'core.excludesFile=/dev/null', 'check-ignore', '--no-index', '--stdin'], {
       cwd: dir, encoding: 'utf8', input: [...ignored, ...allowed, ...providerPaths].join('\n') + '\n',
@@ -291,11 +291,16 @@ for (const policy of ['backup', 'overwrite']) {
     mkdirSync(join(dir, 'docs/specs'), { recursive: true });
     writeFileSync(join(dir, 'docs/specs/.gitkeep'), 'original placeholder');
     writeFileSync(join(dir, 'docs/specs/feature.md'), '# Feature');
-    const names = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md', '.claude/settings.json'];
+    const names = ['AGENTS.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md'];
     for (const name of names) writeFileSync(join(dir, name), `original ${name}`);
     writeFileSync(join(dir, 'AGENTS.md.bak'), 'older backup');
     writeFileSync(join(dir, '.claude/local.txt'), 'unrelated');
-    const preserved = { 'README.md': '# Existing project\r\n', '.gitignore': '/my-private-dir/\r\n' };
+    const preserved = {
+      'README.md': '# Existing project\r\n',
+      '.gitignore': '/my-private-dir/\r\n',
+      'CLAUDE.md': 'Existing Claude instructions',
+      '.claude/settings.json': '{"env":{}}',
+    };
     for (const [file, original] of Object.entries(preserved)) writeFileSync(join(dir, file), original);
     const args = ['--template', 'client', '--dir', dir, '--no-git'];
     if (policy === 'overwrite') args.push('--on-conflict', policy);
@@ -340,19 +345,18 @@ const invalidGitConfig = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY
 
 test('reports recoverable files and backups when git init fails in an existing tree', (t) => {
   const dir = sandbox(t);
-  mkdirSync(join(dir, '.claude'));
-  writeFileSync(join(dir, '.claude/settings.json'), 'MY SETTINGS');
+  writeFileSync(join(dir, 'AGENTS.md'), 'MY INSTRUCTIONS');
   writeFileSync(join(dir, 'notes.txt'), 'KEEP');
   const result = cli(['--name', 'demo', '--template', 'server', '--dir', dir], { env: invalidGitConfig });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /partial:/);
   assert.match(result.stderr, /backed up \(originals preserved/);
   const entries = result.stderr.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim());
-  assert.ok(entries.includes(join(dir, '.claude/settings.json')));
-  assert.ok(entries.includes(join(dir, '.claude/settings.json.bak')));
+  assert.ok(entries.includes(join(dir, 'AGENTS.md')));
+  assert.ok(entries.includes(join(dir, 'AGENTS.md.bak')));
   assert.ok(!entries.includes(dir));
   assert.ok(!entries.includes(join(dir, 'notes.txt')));
-  assert.equal(read(dir, '.claude/settings.json.bak'), 'MY SETTINGS');
+  assert.equal(read(dir, 'AGENTS.md.bak'), 'MY INSTRUCTIONS');
   assert.equal(read(dir, 'notes.txt'), 'KEEP');
 });
 

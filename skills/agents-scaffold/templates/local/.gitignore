@@ -18,7 +18,6 @@ Thumbs.db
 .env.*
 !.env.example
 !.env.*.example
-.claude/settings.local.json
 
 # Build output
 /dist/
