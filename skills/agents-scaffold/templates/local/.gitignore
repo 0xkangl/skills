@@ -1,0 +1,36 @@
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project
+/tmp/
+.worktrees/
+.superpowers/
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.*.example
+.claude/settings.local.json
+
+# Build output
+/dist/
+/build/
+/output/
+
+# Dependencies (add framework-specific entries as needed)
+# /node_modules/
+# /vendor/
+
+# Coverage
+/coverage/
+
+# Logs
+*.log

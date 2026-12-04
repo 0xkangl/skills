@@ -9,7 +9,7 @@
 | Skill | 性质 | 触发时机 | 作用 |
 |---|---|---|---|
 | [`code-conventions`](skills/code-conventions/) | 规范索引 + 文档库 | 编码、文档维护、Git 与部署任务中按需 | 横切规范的统一入口：编码风格、设计模式、安全基线、HTTP API、可观测性、测试、项目文档、仓库工作流、提交信息、部署及多语言专项规范（Go/Python/TypeScript/Rust/C#/React/Flutter，见 `references/`） |
-| [`agents-scaffold`](skills/agents-scaffold/) | 结构性操作 | 偶发、一次性 | 按 server、web 或 client 模板原地初始化单仓库，生成项目规则和开发流程文档 |
+| [`agents-scaffold`](skills/agents-scaffold/) | 结构性操作 | 偶发、一次性 | 按 server、web、client 或 local 模板原地初始化单仓库，生成项目规则和开发流程文档 |
 | [`docs-maintain`](skills/docs-maintain/) | 文档维护 | 自动按场景 / 手动 `/docs-maintain` | 依据代码和验证证据校准 README、Agent 指令、工作流与路线图；区分实现事实、规范和计划，清理过时描述及冗长已完成记录，保留有效约束与未完成事项 |
 | [`codebase-audit`](skills/codebase-audit/) | 多 agent 审计 | 手动 `/codebase-audit`（偶发、一次性） | 多 agent 并行审计代码库（架构/性能/代码质量/安全/测试/依赖/可维护性/构建部署基建/规范符合性；条件维度：前端 a11y/i18n 仅 web 栈、接口审计仅 HTTP 项目、业务流程审计凡识别出重要流程即激活），对抗式验证去伪后产出**两份文档**（审计报告 + 按严重度问题汇总）；按宿主子 agent 能力编排，共享范围说明、独立复核后一次合成两份报告 |
 | [`remediate-suggest`](skills/remediate-suggest/) | 审计后处理 | 手动 `/remediate-suggest <issues-report>`（偶发、一次性） | 接收 `codebase-audit` 的 issues-report，按问题根因/维度分组**并行**派 subagent——加载 `code-conventions` 作规范基准，对每条 finding 复核存在性（含「关联问题修复后是否仍存在」）后产出标准推荐方案结构的 `suggest` 字段，合并为与输入同目录的 \<issues 文档名\>-remediation.md（带推荐方案的镜像）。**只分析不修复**：不改被审代码、不跑测试、不提交 |

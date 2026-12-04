@@ -77,9 +77,11 @@ const stacks = [
   { template: 'server', role: 'Server application' },
   { template: 'web', role: 'Web application' },
   { template: 'client', role: 'Client application' },
+  { template: 'local', role: 'Local' },
 ];
 
 for (const { template, role } of stacks) {
+  const isService = template === 'server' || template === 'web';
   test(`creates a standalone ${template} project in place`, (t) => {
     const dir = join(sandbox(t), 'my project');
     const args = ['--template', template, '--dir', dir, '--name', 'my-app', '--no-git'];
@@ -112,11 +114,11 @@ for (const { template, role } of stacks) {
     assert.equal(existsSync(join(dir, 'CLAUDE.md.bak')), false);
     const providerConfigs = readdirSync(dir).filter((name) => /^(?:fly(?:\.[\w-]+)*\.toml|wrangler\.(?:toml|jsonc?))\b/i.test(name));
     assert.deepEqual(providerConfigs, []);
-    assert.equal(existsSync(join(dir, '.env.example')), template !== 'client');
+    assert.equal(existsSync(join(dir, '.env.example')), isService);
 
     const files = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'ROADMAP.md', 'WORKFLOW.md',
       '.gitignore', '.claude/settings.json', 'Makefile'];
-    if (template !== 'client') files.push('.env.example');
+    if (isService) files.push('.env.example');
     for (const file of files) assert.doesNotMatch(read(dir, file), renderMarkers, file);
   });
 
@@ -167,7 +169,7 @@ for (const { template, role } of stacks) {
 
   const releaseChecks = template === 'server' ? ['lint', 'govulncheck', 'test'] : ['lint', 'test'];
   const suites = [{ target: 'check', checks: ['fmt', ...releaseChecks] }];
-  if (template !== 'client') suites.push({ target: 'release-check', checks: releaseChecks });
+  if (isService) suites.push({ target: 'release-check', checks: releaseChecks });
   for (const { target, checks } of suites) {
     for (const testConfigured of [false, true]) {
       const setup = testConfigured ? 'only the project test configured' : 'no checks configured';
@@ -212,6 +214,17 @@ for (const { template, role } of stacks) {
     });
   }
 }
+
+test('local make help lists the run entry point and run fails until configured', (t) => {
+  const dir = join(sandbox(t), 'batch-demo');
+  success(['--template', 'local', '--dir', dir, '--no-git']);
+
+  const help = make(dir, 'help', 'CYAN=', 'RESET=');
+  assert.equal(help.status, 0, help.output);
+  assert.match(help.output, /^\s*run\s/m);
+  assert.doesNotMatch(help.output, /^\s*(?:serve|deploy(?:-[\w-]+)?|db-up|docker-build|release-check)\s/m);
+  assertUnconfigured(make(dir, 'run'));
+});
 
 for (const template of ['server', 'web']) {
   test(`${template} generates guidance, commands and environment examples without provider settings`, (t) => {

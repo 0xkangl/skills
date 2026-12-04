@@ -1,6 +1,6 @@
 # agents-scaffold
 
-用零依赖 Node 脚本在目标目录原地初始化单仓库项目。选择后端服务（`server`）、Web 应用（`web`）或移动、桌面客户端（`client`）。Agent 的调用、授权与验收流程见 [SKILL.md](SKILL.md)。
+用零依赖 Node 脚本在目标目录原地初始化单仓库项目。选择后端服务（`server`）、Web 应用（`web`）、移动或桌面客户端（`client`），或本地命令行工具、脚本和批处理任务（`local`）。Agent 的调用、授权与验收流程见 [SKILL.md](SKILL.md)。
 
 ## 快速上手
 
@@ -9,6 +9,8 @@ cd skills/agents-scaffold
 node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-service --description '汇总每月账单' --dry-run
 node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-service --description '汇总每月账单'
 ```
+
+例如，预览本地账单处理工具的骨架可运行 `node scripts/scaffold.mjs --template local --dir ./bill-tool --dry-run`。核对后移除 `--dry-run` 即可生成。生成后在 Makefile 的 `run` 目标中填入项目的实际处理命令，再用 `make run` 执行。
 
 `--dir` 默认当前目录，`--name` 默认取目录名。可选的 `--description` 接受一行项目定位，只写入新 README。目标目录本身有 `.git` 时沿用其分支。否则脚本会在目标目录初始化 `main`，即使上级目录已是仓库。要沿用上级仓库，可加 `--no-git`。
 
@@ -31,4 +33,4 @@ node "scripts/scaffold.mjs" --template server --dir "./my service" --name my-ser
 node --test scripts/scaffold.test.mjs
 ```
 
-测试在临时目录生成三种模板，检查文档链接、模板渲染、Git 忽略与冲突处理，并验证 Make 检查是否如实传递结果。通过表示脚手架行为符合预期，不表示任何生成项目的应用测试已通过。
+测试在临时目录生成各类模板，检查文档链接、模板渲染、Git 忽略与冲突处理，并验证 Make 检查是否如实传递结果。通过表示脚手架行为符合预期，不表示任何生成项目的应用测试已通过。

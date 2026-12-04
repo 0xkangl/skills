@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const templatesDir = fileURLToPath(new URL('../templates/', import.meta.url));
-const stacks = ['server', 'web', 'client'];
+const stacks = ['server', 'web', 'client', 'local'];
 
 const createOnly = new Set(['README.md', '.gitignore']);
 
