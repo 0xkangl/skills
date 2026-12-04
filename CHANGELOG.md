@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0](https://github.com/0xkangl/SKILLS/compare/v2.2.0...v2.3.0) (2026-12-04)
+
+
+### Features
+
+* **agents-scaffold:** 仅生成 AGENTS.md 作为项目指令入口 ([976e09e](https://github.com/0xkangl/SKILLS/commit/976e09ef778d586afefb6b63c22fded048bcab83))
+* **agents-scaffold:** 支持本地执行项目模板 ([5c0e580](https://github.com/0xkangl/SKILLS/commit/5c0e5808c34fb3a61a79b9b359d6fbda56fe8c5b))
+
 ## [2.2.0](https://github.com/0xkangl/SKILLS/compare/v2.1.1...v2.2.0) (2026-12-01)
 
 
